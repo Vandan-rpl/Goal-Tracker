@@ -279,7 +279,7 @@ const AssignTask = () => {
           </div>
         </div>
       }
-      footer={`Tasks assigned in the selected months are listed first. New tasks can be added only when the range ends in the current month. Rows left completely blank are skipped. Status and User's Remarks are updated by the employee. To change assigned tasks, open ${isBusinessHead ? "All Tasks" : "Team Tasks"}.`}
+      footer={`Tasks assigned in the selected months are listed first. New tasks can be added only when the range ends in the current month. Rows left completely blank are skipped. Status and User's Remarks are updated by the employee. Assigned tasks cannot be edited; add remarks or delete them in ${isBusinessHead ? "All Tasks" : "Team Tasks"}.`}
     >
       {error && (
         <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700" role="alert">

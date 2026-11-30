@@ -30,12 +30,12 @@ const {
  *     Due Date / Status / User's Remarks, delete.
  *   Owner, assigned task: Status and User's Remarks only.
  *   Business Head: assigns to any active user (grade 303+); view all;
- *     CFO's Remarks on any task; Task Name / Priority / Due Date and delete
- *     on tasks they assigned.
+ *     CFO's Remarks on any task; delete on tasks they assigned (no edit:
+ *     an assigned task's Name / Priority / Due Date are fixed).
  *   Reporting Manager (Users.ReportingManagerID, not HODID): assigns to
  *     their direct reports (grade 303+); on tasks they assigned: view,
- *     Task Name / Priority / Due Date, delete and Manager's Remarks
- *     (default "Assigned by Reporting Manager").
+ *     delete and Manager's Remarks (default "Assigned by Reporting
+ *     Manager"), no edit.
  *   Admin: view all (read-only), like All Ideas.
  *   Reporting Manager / HOD: view direct reports' tasks (read-only, apart
  *     from tasks they assigned).
@@ -138,12 +138,16 @@ const taskPermissions = (task, user) => {
     const isProjectOwner = isProjectTask && task.ProjectCreatedBy === userId && canCreateProjects(user);
 
     const canChangeTask = (isOwner && isSelfAdded) || isAssigner;
+    // Task Name / Priority / Due Date: only on a self-added task, by its
+    // owner. Once a task is assigned nobody edits them (the assigner adds
+    // remarks instead, and can still delete it).
+    const canEditDetails = isOwner && isSelfAdded;
 
     return {
         // The assigner keeps access even if the employee later moves to
         // another Reporting Manager.
         canView: isOwner || canViewAll(user) || isManager || isProjectOwner || isAssigner,
-        canEditDetails: canChangeTask && !isGroupCopy,
+        canEditDetails: canEditDetails && !isGroupCopy,
         canEditStatus: isOwner,
         canEditUserRemarks: isOwner,
         canDelete: canChangeTask,
@@ -1045,8 +1049,8 @@ const updateTask = async (taskIdParam, body = {}, user) => {
         if (detailColumns.length > 0 && !permissions.canEditDetails) {
             throw forbidden(task.AssignedBy !== null && permissions.canEditStatus
                 ? "Task Name, Priority and Due Date of a task assigned to you cannot be changed."
-                : task.AssignmentGroupID && permissions.canDelete
-                    ? "This task was assigned to all project members; change it on the project page for every member at once."
+                : task.AssignedBy !== null && permissions.canDelete
+                    ? "An assigned task cannot be edited. Add a remark instead, or delete it and assign a new one."
                     : "You cannot change the Task Name, Priority or Due Date of this task.");
         }
         if (changed.includes("ResponsiblePersonID")) {

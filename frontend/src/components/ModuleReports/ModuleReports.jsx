@@ -40,8 +40,8 @@ const monthLabel = (month, fiscalYear) =>
   `${MONTH_NAMES[month - 1]} ${month >= 4 ? fiscalYear - 1 : fiscalYear}`;
 
 // Table of count rows (team members or departments): name, total, one
-// column per status, completion %. onSelect makes rows clickable.
-const CountsTable = ({ title, nameLabel, rows, statuses, statusColors, completionLabel, showDepartment, onSelect }) => (
+// column per status. onSelect makes rows clickable.
+const CountsTable = ({ title, nameLabel, rows, statuses, statusColors, showDepartment, onSelect }) => (
   <DashboardListTable title={title} minWidthClass="min-w-180">
     <thead>
       <tr>
@@ -56,7 +56,6 @@ const CountsTable = ({ title, nameLabel, rows, statuses, statusColors, completio
             </span>
           </th>
         ))}
-        <th className={`${headClass} text-right`}>{completionLabel} %</th>
       </tr>
     </thead>
     <tbody>
@@ -85,9 +84,6 @@ const CountsTable = ({ title, nameLabel, rows, statuses, statusColors, completio
               {row.counts[status] || 0}
             </td>
           ))}
-          <td className={`${cellClass} text-right font-semibold tabular-nums text-[#2c3e82]`}>
-            {row.total > 0 ? `${row.completionPercent}%` : "—"}
-          </td>
         </tr>
       ))}
     </tbody>
@@ -134,8 +130,8 @@ const StackedStatusChart = ({ title, rows, statuses, statusColors, onSelect }) =
  *   itemColumns           [{ label, render(item), className }] for one member's list
  *   itemKey               id column of an item
  *   footer                note under the sheet
- *   completion            { label, status }: wording of the "% / Snapshot"
- *                         headings and the done status (Tasks: Completion /
+ *   completion            { label, status }: wording of the Snapshot
+ *                         heading and the done status (Tasks: Completion /
  *                         Completed, Ideas: Implementation / Implemented)
  *   summaryGridClassName  columns of the summary cards
  */
@@ -217,7 +213,6 @@ const ModuleReports = ({
     department: member.DepartmentName,
     total: member.total,
     counts: member.counts,
-    completionPercent: member.completionPercent,
   }));
   const chartMembers = memberRows.filter((row) => row.total > 0);
   const hasItems = (report?.Summary?.total || 0) > 0;
@@ -366,7 +361,6 @@ const ModuleReports = ({
                     rows={memberRows}
                     statuses={statuses}
                     statusColors={statusColors}
-                    completionLabel={completion.label}
                     showDepartment
                     onSelect={selectEmployee}
                   />
