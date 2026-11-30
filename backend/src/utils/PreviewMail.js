@@ -59,6 +59,18 @@ const baseTask = {
     CFORemarksByRole: "BusinessHead",
     CFORemarksByName: "A. Kumar",
     CFORemarks: "Please prioritise this.\nShare a summary by Friday.", // newline checks wrapping
+    Status: "In Progress",
+    AssignedBy: 3,
+};
+
+// The same task from a Reporting Manager (any Users.Role but BusinessHead
+// is shown by name).
+const byReportingManager = {
+    AssignedByRole: "HOD",
+    AssignedByName: "Payal Choksi",
+    ManagerRemarksByRole: "HOD",
+    ManagerRemarksByName: "Payal Choksi",
+    ManagerRemarks: "Please share the vendor list first.\nThen start the reconciliation.",
 };
 
 const sampleIdea = {
@@ -109,12 +121,25 @@ const sampleAuthUser = { UserID: 7, Username: "rahul.shah", FirstName: "Rahul", 
 // Only mails the app actually sends (on an action or from a daily job);
 // when / to describe the real trigger.
 
+// variants: [label, task, context?] (context = the third sendTaskMail argument).
 const TASK_MAILS = [
     {
         event: TaskMailEvent.ASSIGNED,
         title: "Task assigned",
-        when: "CFO assigns a task (Assign Task page or All Tasks), or a project creator assigns a task in their project.",
+        when: "CFO or a Reporting Manager (to a direct report) assigns a task on the Assign Task page, or a project creator assigns a task in their project.",
         to: "The employee the task is assigned to",
+        status: STATUS.ACTIVE,
+        variants: [
+            ["By the CFO – personal task", { ...baseTask, ProjectName: null }],
+            ["By the CFO – project task", { ...baseTask, ProjectName: "Cobalt Plant Expansion" }],
+            ["By a Reporting Manager – personal task", { ...baseTask, ...byReportingManager, ProjectName: null }],
+        ],
+    },
+    {
+        event: TaskMailEvent.CFO_REMARK,
+        title: "CFO's Remark added on a task",
+        when: "CFO adds or changes the CFO's Remark on any task.",
+        to: "The task owner",
         status: STATUS.ACTIVE,
         variants: [
             ["Personal task", { ...baseTask, ProjectName: null }],
@@ -122,14 +147,25 @@ const TASK_MAILS = [
         ],
     },
     {
-        event: TaskMailEvent.CFO_REMARK,
-        title: "Remark added on a task",
-        when: "CFO (or a project's creator) adds or changes the remark on someone's task.",
+        event: TaskMailEvent.MANAGER_REMARK,
+        title: "Manager's Remark added on a task",
+        when: "The Reporting Manager who assigned a task adds or changes its Manager's Remark (Team Tasks), or a project's creator on their project's tasks.",
         to: "The task owner",
         status: STATUS.ACTIVE,
         variants: [
-            ["Personal task", { ...baseTask, ProjectName: null }],
-            ["Project task", { ...baseTask, ProjectName: "Cobalt Plant Expansion" }],
+            ["Personal task", { ...baseTask, ...byReportingManager, ProjectName: null }],
+        ],
+    },
+    {
+        event: TaskMailEvent.DUE_REMINDER,
+        title: "Task due date reminder",
+        when: "Daily job, 9:00 AM: 5 days and 2 days before an open (not Completed) task's Due Date.",
+        to: "The task owner",
+        status: STATUS.JOB,
+        variants: [
+            ["5 days before – assigned by the CFO", { ...baseTask, ProjectName: null, DueDate: new Date(Date.now() + 5 * DAY) }, { daysLeft: 5 }],
+            ["2 days before – assigned by a Reporting Manager, project task", { ...baseTask, ...byReportingManager, ProjectName: "Cobalt Plant Expansion", DueDate: new Date(Date.now() + 2 * DAY) }, { daysLeft: 2 }],
+            ["2 days before – added by the employee", { ...baseTask, ProjectName: null, AssignedBy: null, Status: "Not Started", DueDate: new Date(Date.now() + 2 * DAY) }, { daysLeft: 2 }],
         ],
     },
 ];
@@ -147,6 +183,19 @@ const IDEA_MAILS = [
     [IdeaMailEvent.EXTENSION_APPROVED, "Extension approved", "Approver approves the new target date.", "The employee"],
     [IdeaMailEvent.EXTENSION_REJECTED, "Extension rejected", "Approver rejects the new target date.", "The employee"],
 ].map(([event, title, when, to]) => ({ event, title, when, to, status: STATUS.ACTIVE, variants: [["", sampleIdea]] }));
+
+// Daily job (jobs/ideaDueReminderJob). variants: [label, idea, extra context].
+IDEA_MAILS.push({
+    event: IdeaMailEvent.DUE_REMINDER,
+    title: "Idea target date reminder",
+    when: "Daily job, 9:00 AM: 5 days and 2 days before the target date of an idea being implemented (not when a closure request is waiting).",
+    to: "The employee who submitted it",
+    status: STATUS.JOB,
+    variants: [
+        ["5 days before", { ...sampleIdea, Status: "In Implementation", TargetDate: new Date(Date.now() + 5 * DAY) }, { daysLeft: 5 }],
+        ["2 days before", { ...sampleIdea, Status: "In Implementation", TargetDate: new Date(Date.now() + 2 * DAY) }, { daysLeft: 2 }],
+    ],
+});
 
 // Window reminders: 3 windows x (opens tomorrow, closes in 2 days).
 const WINDOW_VARIANTS = [
@@ -230,20 +279,24 @@ const finalSubject = (subject) => withPortalPrefix(testRecipient ? `[TEST] ${sub
 const buildModules = async () => {
     const tasks = TASK_MAILS.map((mail) => ({
         ...mail,
-        previews: mail.variants.map(([variant, task]) => {
+        previews: mail.variants.map(([variant, task, context = {}]) => {
             const def = TASK_MAIL_EVENTS[mail.event];
-            return { variant, subject: finalSubject(def.subject(task)), html: buildTaskHtml(def, task, testRecipient) };
+            return {
+                variant,
+                subject: finalSubject(def.subject(task, context)),
+                html: buildTaskHtml(def, task, testRecipient, context),
+            };
         }),
     }));
 
     const ideas = IDEA_MAILS.map((mail) => ({
         ...mail,
-        previews: mail.variants.map(([variant, idea]) => {
+        previews: mail.variants.map(([variant, idea, extra = {}]) => {
             const def = IDEA_MAIL_EVENTS[mail.event];
             return {
                 variant,
                 subject: finalSubject(buildIdeaSubject(def, idea)),
-                html: buildIdeaHtml(def, idea, sampleContext, sampleRecipient, testRecipient),
+                html: buildIdeaHtml(def, idea, { ...sampleContext, ...extra }, sampleRecipient, testRecipient),
             };
         }),
     }));

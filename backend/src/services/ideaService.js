@@ -1017,10 +1017,30 @@ const getMyIdeas = async (user, status) => {
  *                       approval moves an idea straight there
  *   Approved ideas    = In Implementation + Implemented
  *   Implementation %  = Implemented / Approved (0 when none)
+ * query.month = "YYYY-MM": only ideas submitted in that month; no month =
+ * every month.
  */
-const getDashboard = async (user) => {
+const parseDashboardMonth = (value) => {
+    const month = typeof value === "string" ? value.trim() : "";
+    if (!month) return null;
+
+    const match = month.match(/^(\d{4})-(\d{2})$/);
+    const year = match ? Number(match[1]) : 0;
+    const monthNumber = match ? Number(match[2]) : 0;
+    if (!match || monthNumber < 1 || monthNumber > 12) {
+        throw new AppError("Invalid filters.", StatusCodes.BAD_REQUEST, ["Month must be in YYYY-MM format."]);
+    }
+
+    const next = monthNumber === 12
+        ? `${year + 1}-01`
+        : `${year}-${String(monthNumber + 1).padStart(2, "0")}`;
+    return { from: `${month}-01`, to: `${next}-01` };
+};
+
+const getDashboard = async (user, query = {}) => {
+    const range = parseDashboardMonth(query.month);
     const pool = await poolPromise;
-    const ideas = await ideaModel.listDashboardIdeas(pool, user.userId);
+    const ideas = await ideaModel.listDashboardIdeas(pool, user.userId, range);
 
     const count = (...groups) => ideas.filter((idea) => groups.includes(idea.DashboardStatus)).length;
 

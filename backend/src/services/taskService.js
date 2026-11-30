@@ -29,13 +29,19 @@ const {
  *   Owner, self-added task (AssignedBy NULL): edit Task Name / Priority /
  *     Due Date / Status / User's Remarks, delete.
  *   Owner, assigned task: Status and User's Remarks only.
- *   Business Head: view all; CFO's Remarks on any task; Task Name /
- *     Priority / Due Date and delete on tasks they assigned.
+ *   Business Head: assigns to any active user (grade 303+); view all;
+ *     CFO's Remarks on any task; Task Name / Priority / Due Date and delete
+ *     on tasks they assigned.
+ *   Reporting Manager (Users.ReportingManagerID, not HODID): assigns to
+ *     their direct reports (grade 303+); on tasks they assigned: view,
+ *     Task Name / Priority / Due Date, delete and Manager's Remarks
+ *     (default "Assigned by Reporting Manager").
  *   Admin: view all (read-only), like All Ideas.
- *   Reporting Manager / HOD: view direct reports' tasks (read-only).
+ *   Reporting Manager / HOD: view direct reports' tasks (read-only, apart
+ *     from tasks they assigned).
  * Project tasks (ProjectID set) follow the same rules, plus:
- *   Manager who created the project: view every task in it and add
- *     "Manager / CFO Remarks" (CFORemarks) on them; on tasks they assigned,
+ *   Non-CFO who created the project: view every task in it and add
+ *     Manager's Remarks on them; on tasks they assigned,
  *     the same rights as the Business Head on tasks it assigned.
  *   Responsible Person (a project member): set automatically and not
  *     changed - the member on a task they added, the assignee on a task
@@ -59,6 +65,16 @@ const canViewAll = (user) => TASK_VIEW_ALL_ROLES.includes(roleOf(user));
 // dbo.ProjectCreators (user.isProjectCreator, set per request by
 // middleware/projectCreatorMiddleware on every task route).
 const canCreateProjects = (user) => isBusinessHead(user) || user.isProjectCreator === true;
+
+// Assign Task: the Business Head (to anyone), or a Reporting Manager (to
+// their direct reports by ReportingManagerID). Admin stays read-only.
+const canAssignTasks = async (user, db = null) => {
+    if (isBusinessHead(user)) return true;
+    if (roleOf(user) === "ADMIN") return false;
+    return await taskModel.hasAssignableReportees(db || (await poolPromise), user.userId);
+};
+
+const ASSIGN_DENIED_MESSAGE = "Only the CFO or a Reporting Manager with direct reports can assign tasks.";
 
 /**
  * Parse a positive integer id, or throw 400
@@ -124,13 +140,18 @@ const taskPermissions = (task, user) => {
     const canChangeTask = (isOwner && isSelfAdded) || isAssigner;
 
     return {
-        canView: isOwner || canViewAll(user) || isManager || isProjectOwner,
+        // The assigner keeps access even if the employee later moves to
+        // another Reporting Manager.
+        canView: isOwner || canViewAll(user) || isManager || isProjectOwner || isAssigner,
         canEditDetails: canChangeTask && !isGroupCopy,
         canEditStatus: isOwner,
         canEditUserRemarks: isOwner,
         canDelete: canChangeTask,
-        // "Manager / CFO Remarks" on project tasks.
-        canEditCFORemarks: businessHead || isProjectOwner,
+        // CFO's Remarks: the CFO, on any task.
+        canEditCFORemarks: businessHead,
+        // Manager's Remarks: anyone else on tasks they assigned (a Reporting
+        // Manager), and project creators on their projects' tasks.
+        canEditManagerRemarks: !businessHead && (isAssigner || isProjectOwner),
         // Nobody: it is the member who added the task, or the assignee of an
         // assigned one (none on All-members tasks).
         canEditResponsiblePerson: false,
@@ -153,6 +174,7 @@ const withPermissions = (task, user) => {
         CanEditUserRemarks: permissions.canEditUserRemarks,
         CanDelete: permissions.canDelete,
         CanEditCFORemarks: permissions.canEditCFORemarks,
+        CanEditManagerRemarks: permissions.canEditManagerRemarks,
         CanEditResponsiblePerson: permissions.canEditResponsiblePerson,
     };
 };
@@ -268,15 +290,17 @@ const emitUnseenCount = async (userId) => {
 
 /**
  * What the Tasks menu shows: Team Tasks needs direct reports, All Tasks
- * Business Head / Admin, Assign Task Business Head, Projects Business Head /
- * Admin / Manager, or anyone who is in (or created) an active project.
+ * Business Head / Admin, Assign Task the Business Head or a Reporting
+ * Manager (canAssignTasks), Projects Business Head / Admin / Manager, or
+ * anyone who is in (or created) an active project.
  */
 const getAccess = async (user) => {
     const pool = await poolPromise;
-    const [hasDirectReports, unseenCount, hasProjects] = await Promise.all([
+    const [hasDirectReports, unseenCount, hasProjects, canAssign] = await Promise.all([
         taskModel.hasDirectReports(pool, user.userId),
         taskModel.countUnseenTasks(pool, user.userId),
         projectModel.hasActiveProjects(pool, user.userId),
+        canAssignTasks(user, pool),
     ]);
 
     return {
@@ -285,6 +309,7 @@ const getAccess = async (user) => {
         hasDirectReports,
         hasProjects,
         canCreateProjects: canCreateProjects(user),
+        canAssignTasks: canAssign,
         unseenCount,
     };
 };
@@ -439,6 +464,14 @@ const assertBusinessHead = (user, message = "Only the Business Head can do this.
     if (!isBusinessHead(user)) throw forbidden(message);
 };
 
+const assertCanAssign = async (user) => {
+    if (!(await canAssignTasks(user))) throw forbidden(ASSIGN_DENIED_MESSAGE);
+};
+
+// Assign Task employee scope: everyone for the Business Head, otherwise only
+// the user's direct reports (ReportingManagerID).
+const assigneeScope = (user) => ({ reportingManagerId: isBusinessHead(user) ? null : Number(user.userId) });
+
 const getMyTasks = (user, query) => listTasks("my", user, query);
 
 const DASHBOARD_STATUSES = ["Completed", "Overdue", "In Progress", "Not Started"];
@@ -448,10 +481,13 @@ const DASHBOARD_STATUSES = ["Completed", "Overdue", "In Progress", "Not Started"
  * breakdown tables and charts are all counted here from the same rows as
  * the task list, so they always agree:
  * Completed + Overdue + In Progress + Not Started = Total.
+ * query.month = "YYYY-MM" (or fromMonth / toMonth); default the current
+ * month, like the My Tasks month sheet.
  */
-const getDashboard = async (user) => {
+const getDashboard = async (user, query = {}) => {
+    const range = parseMonthRange(query, { defaultToCurrent: true });
     const pool = await poolPromise;
-    const tasks = await taskModel.listDashboardTasks(pool, user.userId);
+    const tasks = await taskModel.listDashboardTasks(pool, user.userId, range);
 
     const countBy = (field, values) =>
         values.map((value) => ({ label: value, count: tasks.filter((task) => task[field] === value).length }));
@@ -549,11 +585,11 @@ const getAllTasks = async (user, query) => {
 };
 
 /**
- * Assign Task page: tasks this Business Head assigned in one month
- * (query.month = "YYYY-MM", default the current month).
+ * Assign Task page: tasks this user (Business Head or Reporting Manager)
+ * assigned in one month (query.month = "YYYY-MM", default the current month).
  */
 const getAssignedByMonth = async (user, query = {}) => {
-    assertBusinessHead(user, "Only the Business Head can assign tasks.");
+    await assertCanAssign(user);
 
     const { from, to } = parseMonthRange(query, { defaultToCurrent: true });
 
@@ -589,12 +625,13 @@ const getEmployeeTaskSummary = async (user) => {
 };
 
 /**
- * Active users for the Assign Task dropdown (Business Head only)
+ * Active users for the Assign Task dropdown: everyone for the Business
+ * Head, a Reporting Manager's direct reports for them.
  */
 const getAssignableEmployees = async (user) => {
-    assertBusinessHead(user, "Only the Business Head can assign tasks.");
+    await assertCanAssign(user);
     const pool = await poolPromise;
-    return await taskModel.getAssignableEmployees(pool, user.userId);
+    return await taskModel.getAssignableEmployees(pool, user.userId, assigneeScope(user));
 };
 
 /**
@@ -608,12 +645,16 @@ const getMyProjects = async (user) => {
 
 /**
  * Assign Task's Project column: active projects the employee is an active
- * member of or created.
+ * member of or created (same list for the Business Head and a Reporting
+ * Manager; a Reporting Manager may only ask about their direct reports).
  */
 const getEmployeeProjects = async (userIdParam, user) => {
-    assertBusinessHead(user, "Only the Business Head can assign tasks.");
+    await assertCanAssign(user);
     const userId = parseId(userIdParam, "user id");
     const pool = await poolPromise;
+    if (!(await taskModel.getActiveUser(pool, userId, assigneeScope(user)))) {
+        throw validationError([assigneeError(user)]);
+    }
     return await projectModel.listAssignableProjects(pool, userId);
 };
 
@@ -657,6 +698,7 @@ const snapshot = (task) => JSON.stringify({
     DueDate: toDateKey(task.DueDate) || task.DueDate,
     Status: task.Status,
     CFORemarks: task.CFORemarks ?? null,
+    ManagerRemarks: task.ManagerRemarks ?? null,
     UserRemarks: task.UserRemarks ?? null,
     AssignedBy: task.AssignedBy ?? null,
     ...(task.ProjectID ? {
@@ -740,20 +782,34 @@ const mailResult = (result) => ({
         : `The change was saved, but the email to the employee could not be sent (${result.reason}).`,
 });
 
-// CFO's Remarks of a task the CFO (Business Head) assigns with none typed.
+// Remarks of a task assigned with none typed: CFO's Remarks when the CFO
+// (Business Head) assigns, Manager's Remarks when a Reporting Manager does.
 const DEFAULT_CFO_ASSIGN_REMARKS = "Assigned by CFO";
+const DEFAULT_MANAGER_ASSIGN_REMARKS = "Assigned by Reporting Manager";
 
-// Task Name / Priority / Due Date / CFO's Remarks of an assignment (Assign
-// Task and project assignments). Pushes to `errors`. byBusinessHead: blank
-// remarks become DEFAULT_CFO_ASSIGN_REMARKS.
-const checkAssignInput = (body, errors, { byBusinessHead = false } = {}) => {
-    const cfoRemarks = checkRemarks(body.cfoRemarks, "CFO's Remarks", errors);
-    return {
+// Task Name / Priority / Due Date and the assigner's remark of an
+// assignment (Assign Task and project assignments). Pushes to `errors`.
+// The Business Head's remark goes to CFO's Remarks (blank = "Assigned by
+// CFO"); anyone else's to Manager's Remarks (blank = defaultManagerRemarks,
+// "Assigned by Reporting Manager" on Assign Task, none on project pages).
+const checkAssignInput = (body, errors, { byBusinessHead = false, defaultManagerRemarks = null } = {}) => {
+    const input = {
         taskName: checkTaskName(body.taskName, errors),
         priority: checkPriority(body.priority, errors),
         dueDate: checkDueDate(body.dueDate, errors, { notPast: true }),
-        cfoRemarks: cfoRemarks ?? (byBusinessHead ? DEFAULT_CFO_ASSIGN_REMARKS : null),
+        cfoRemarks: null,
+        managerRemarks: null,
     };
+
+    if (byBusinessHead) {
+        input.cfoRemarks = checkRemarks(body.cfoRemarks, "CFO's Remarks", errors) ?? DEFAULT_CFO_ASSIGN_REMARKS;
+    } else {
+        // Older clients send the remark as cfoRemarks.
+        const raw = body.managerRemarks ?? body.cfoRemarks;
+        input.managerRemarks = checkRemarks(raw, "Manager's Remarks", errors) ?? defaultManagerRemarks;
+    }
+
+    return input;
 };
 
 /**
@@ -783,6 +839,7 @@ const insertAssignedTask = async (transaction, { employeeId, input, businessHead
             DueDate: input.dueDate,
             Status: TaskStatus.NOT_STARTED,
             CFORemarks: input.cfoRemarks,
+            ManagerRemarks: input.managerRemarks,
             AssignedBy: businessHeadId,
             ProjectID: project.projectId,
             ResponsiblePersonID: project.responsiblePersonId,
@@ -794,10 +851,11 @@ const insertAssignedTask = async (transaction, { employeeId, input, businessHead
 };
 
 /**
- * Assign Task (Business Head). Email to the employee after commit.
+ * Assign Task (Business Head, or a Reporting Manager to a direct report).
+ * Email to the employee after commit.
  */
 const assignTask = async (body = {}, user) => {
-    assertBusinessHead(user, "Only the Business Head can assign tasks.");
+    await assertCanAssign(user);
 
     const businessHeadId = Number(user.userId);
     const errors = [];
@@ -807,13 +865,16 @@ const assignTask = async (body = {}, user) => {
     if (!employeeId) errors.push("Employee is required.");
     else if (employeeId === businessHeadId) errors.push("You cannot assign a task to yourself.");
 
-    const input = checkAssignInput(body, errors, { byBusinessHead: true });
+    const input = checkAssignInput(body, errors, {
+        byBusinessHead: isBusinessHead(user),
+        defaultManagerRemarks: DEFAULT_MANAGER_ASSIGN_REMARKS,
+    });
 
     if (errors.length > 0) throw validationError(errors);
 
     const taskId = await withTransaction(async (transaction) => {
-        if (!(await taskModel.getActiveUser(transaction, employeeId))) {
-            throw validationError(["Selected employee must be an active user with Task Tracker access (grade 303 and above)."]);
+        if (!(await taskModel.getActiveUser(transaction, employeeId, assigneeScope(user)))) {
+            throw validationError([assigneeError(user)]);
         }
 
         return await insertAssignedTask(transaction, { employeeId, input, businessHeadId });
@@ -826,6 +887,10 @@ const assignTask = async (body = {}, user) => {
     return { task: await reloadTask(taskId, user), ...mailResult(mail) };
 };
 
+const assigneeError = (user) => (isBusinessHead(user)
+    ? "Selected employee must be an active user with Task Tracker access (grade 303 and above)."
+    : "Selected employee must be an active direct report of yours with Task Tracker access (grade 303 and above).");
+
 const MAX_BULK_ASSIGN = 100;
 
 /**
@@ -837,8 +902,9 @@ const MAX_BULK_ASSIGN = 100;
  * row is invalid); then one "New task assigned" email per task.
  */
 const assignTasks = async (body = {}, user) => {
-    assertBusinessHead(user, "Only the Business Head can assign tasks.");
+    await assertCanAssign(user);
 
+    const businessHead = isBusinessHead(user);
     const businessHeadId = Number(user.userId);
     const rows = Array.isArray(body.tasks) ? body.tasks : [];
     const errors = [];
@@ -863,7 +929,10 @@ const assignTasks = async (body = {}, user) => {
             else rowErrors.push("Invalid project.");
         }
 
-        const input = checkAssignInput(safeRow, rowErrors, { byBusinessHead: true });
+        const input = checkAssignInput(safeRow, rowErrors, {
+            byBusinessHead: businessHead,
+            defaultManagerRemarks: DEFAULT_MANAGER_ASSIGN_REMARKS,
+        });
         rowErrors.forEach((message) => errors.push(`Row ${index + 1}: ${message}`));
         return { employeeId, projectId, input };
     });
@@ -874,8 +943,8 @@ const assignTasks = async (body = {}, user) => {
         const names = new Map();
         for (const [index, { employeeId }] of inputs.entries()) {
             if (names.has(employeeId)) continue;
-            const employee = await taskModel.getActiveUser(transaction, employeeId);
-            if (!employee) throw validationError([`Row ${index + 1}: Selected employee must be an active user with Task Tracker access (grade 303 and above).`]);
+            const employee = await taskModel.getActiveUser(transaction, employeeId, assigneeScope(user));
+            if (!employee) throw validationError([`Row ${index + 1}: ${assigneeError(user)}`]);
             names.set(employeeId, employee.FullName);
         }
 
@@ -926,14 +995,15 @@ const assignTasks = async (body = {}, user) => {
  *   taskName, priority, dueDate  - canEditDetails
  *   status                       - canEditStatus
  *   userRemarks                  - canEditUserRemarks
- * CFO's Remarks have their own endpoint (submitCFORemarks).
+ * CFO's / Manager's Remarks have their own endpoints (submitCFORemarks,
+ * submitManagerRemarks).
  */
 const updateTask = async (taskIdParam, body = {}, user) => {
     const taskId = parseId(taskIdParam, "task id");
     const actorId = Number(user.userId);
 
-    if (has(body, "cfoRemarks")) {
-        throw forbidden("CFO's Remarks can only be changed by the Business Head with Submit.");
+    if (has(body, "cfoRemarks") || has(body, "managerRemarks")) {
+        throw forbidden("CFO's Remarks and Manager's Remarks can only be changed with their own Submit.");
     }
 
     await withTransaction(async (transaction) => {
@@ -1039,48 +1109,75 @@ const updateTask = async (taskIdParam, body = {}, user) => {
     return await reloadTask(taskId, user);
 };
 
+// The two remarks columns: CFO's Remarks (the Business Head only) and
+// Manager's Remarks (whoever assigned the task, and project creators on
+// their projects' tasks). Each has its own permission, columns, log actions
+// and email.
+const REMARK_KINDS = Object.freeze({
+    cfo: {
+        bodyField: "cfoRemarks",
+        label: "CFO's Remarks",
+        permission: "canEditCFORemarks",
+        denied: "Only the CFO can add CFO's Remarks.",
+        column: "CFORemarks",
+        byColumn: "CFORemarksBy",
+        dateOption: "cfoRemarksDate",
+        addedAction: TaskAction.CFO_REMARK_ADDED,
+        updatedAction: TaskAction.CFO_REMARK_UPDATED,
+        mailEvent: TaskMailEvent.CFO_REMARK,
+    },
+    manager: {
+        bodyField: "managerRemarks",
+        label: "Manager's Remarks",
+        permission: "canEditManagerRemarks",
+        denied: "You can add Manager's Remarks only on tasks you assigned or tasks of projects you created.",
+        column: "ManagerRemarks",
+        byColumn: "ManagerRemarksBy",
+        dateOption: "managerRemarksDate",
+        addedAction: TaskAction.MANAGER_REMARK_ADDED,
+        updatedAction: TaskAction.MANAGER_REMARK_UPDATED,
+        mailEvent: TaskMailEvent.MANAGER_REMARK,
+    },
+});
+
 /**
- * Add or change CFO's Remarks (canEditCFORemarks: the Business Head on any
- * task, a Manager on tasks of projects they created - "Manager / CFO
- * Remarks" there). The task shows as New to its owner again; email to the
- * employee after commit.
+ * Add or change one remarks column (REMARK_KINDS). The task shows as New
+ * to its owner again; email to the employee after commit.
  */
-const submitCFORemarks = async (taskIdParam, body = {}, user) => {
+const submitRemarks = async (kindKey, taskIdParam, body = {}, user) => {
+    const kind = REMARK_KINDS[kindKey];
     const taskId = parseId(taskIdParam, "task id");
-    if (!isBusinessHead(user) && !canCreateProjects(user)) {
-        throw forbidden("Only the CFO or a project's creator can add remarks.");
-    }
 
     const actorId = Number(user.userId);
     const errors = [];
-    const remarks = checkRemarks(body.cfoRemarks, "Remarks", errors);
-    if (!remarks) errors.push("Remarks are required.");
+    const remarks = checkRemarks(body[kind.bodyField], kind.label, errors);
+    if (!remarks) errors.push(`${kind.label} are required.`);
     if (errors.length > 0) throw validationError(errors);
 
     const ownerId = await withTransaction(async (transaction) => {
         const task = await getVisibleTask(transaction, taskId, user, true);
-        const previous = task.CFORemarks ?? null;
+        const previous = task[kind.column] ?? null;
 
-        if (!taskPermissions(task, user).canEditCFORemarks) {
-            throw forbidden("You can add remarks only on tasks of projects you created.");
+        if (!taskPermissions(task, user)[kind.permission]) {
+            throw forbidden(kind.denied);
         }
 
         if (previous === remarks) {
-            throw new AppError("Remarks are unchanged.", StatusCodes.BAD_REQUEST);
+            throw new AppError(`${kind.label} are unchanged.`, StatusCodes.BAD_REQUEST);
         }
 
         const updated = await taskModel.updateTask(
             transaction,
             taskId,
-            { CFORemarks: remarks, CFORemarksBy: actorId, IsSeenByUser: false },
-            { cfoRemarksDate: true }
+            { [kind.column]: remarks, [kind.byColumn]: actorId, IsSeenByUser: false },
+            { [kind.dateOption]: true }
         );
         if (!updated) throw new AppError("Task not found.", StatusCodes.NOT_FOUND);
 
         await taskModel.insertActivity(transaction, {
             taskId,
             actionBy: actorId,
-            action: previous ? TaskAction.CFO_REMARK_UPDATED : TaskAction.CFO_REMARK_ADDED,
+            action: previous ? kind.updatedAction : kind.addedAction,
             oldValue: previous,
             newValue: remarks,
         });
@@ -1089,11 +1186,17 @@ const submitCFORemarks = async (taskIdParam, body = {}, user) => {
     });
 
     // Committed. The DB change stands whatever the email does.
-    const mail = await sendTaskMail(TaskMailEvent.CFO_REMARK, taskId);
+    const mail = await sendTaskMail(kind.mailEvent, taskId);
     emitUnseenCount(ownerId);
 
     return { task: await reloadTask(taskId, user), ...mailResult(mail) };
 };
+
+// CFO's Remarks (Business Head, any task).
+const submitCFORemarks = (taskIdParam, body, user) => submitRemarks("cfo", taskIdParam, body, user);
+
+// Manager's Remarks (the assigner, or a project's creator).
+const submitManagerRemarks = (taskIdParam, body, user) => submitRemarks("manager", taskIdParam, body, user);
 
 /**
  * Delete (soft: IsDeleted = 1). Owner of a self-added task, or the
@@ -1175,5 +1278,6 @@ module.exports = {
     getAssignedByMonth,
     updateTask,
     submitCFORemarks,
+    submitManagerRemarks,
     deleteTask,
 };

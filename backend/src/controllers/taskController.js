@@ -59,11 +59,11 @@ exports.getUnseenCount = handle(
 
 /**
  * Get Dashboard (the logged-in user's own tasks only)
- * GET /api/v1/tasks/dashboard
+ * GET /api/v1/tasks/dashboard?month=YYYY-MM (default the current month)
  */
 exports.getDashboard = handle(
     "Get Task Dashboard", "Failed to fetch dashboard.", 200, "Dashboard fetched successfully.",
-    (req) => taskService.getDashboard(req.user)
+    (req) => taskService.getDashboard(req.user, req.query)
 );
 
 /**
@@ -166,7 +166,7 @@ exports.getEmployeeProjects = handle(
 );
 
 /**
- * Assign Task (Business Head)
+ * Assign Task (Business Head, or a Reporting Manager to a direct report)
  * POST /api/v1/tasks/assign
  */
 exports.assignTask = handle(
@@ -175,7 +175,7 @@ exports.assignTask = handle(
 );
 
 /**
- * Tasks I Assigned In A Month (Business Head, Assign Task page)
+ * Tasks I Assigned In A Month (Business Head / Reporting Manager, Assign Task page)
  * GET /api/v1/tasks/assign/month?fromMonth=YYYY-MM&toMonth=YYYY-MM (or ?month=YYYY-MM)
  */
 exports.getAssignedByMonth = handle(
@@ -184,7 +184,7 @@ exports.getAssignedByMonth = handle(
 );
 
 /**
- * Assign Several Tasks (Business Head)
+ * Assign Several Tasks (Business Head / Reporting Manager)
  * POST /api/v1/tasks/assign/bulk   body: { tasks: [{ employeeId, projectId?, taskName, priority, dueDate }] }
  */
 exports.assignTasks = handle(
@@ -221,12 +221,21 @@ exports.updateTask = handle(
 );
 
 /**
- * Submit CFO's Remarks (Business Head)
- * POST /api/v1/tasks/:taskId/cfo-remarks
+ * Submit CFO's Remarks (Business Head, any task)
+ * POST /api/v1/tasks/:taskId/cfo-remarks   body: { cfoRemarks }
  */
 exports.submitCFORemarks = handle(
     "Submit CFO Remarks", "Failed to save CFO's Remarks.", 200, withMailWarning("CFO's Remarks saved successfully."),
     (req) => taskService.submitCFORemarks(req.params.taskId, req.body, req.user)
+);
+
+/**
+ * Submit Manager's Remarks (whoever assigned the task, or the project's creator)
+ * POST /api/v1/tasks/:taskId/manager-remarks   body: { managerRemarks }
+ */
+exports.submitManagerRemarks = handle(
+    "Submit Manager Remarks", "Failed to save Manager's Remarks.", 200, withMailWarning("Manager's Remarks saved successfully."),
+    (req) => taskService.submitManagerRemarks(req.params.taskId, req.body, req.user)
 );
 
 /**

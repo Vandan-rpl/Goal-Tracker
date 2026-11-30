@@ -12,6 +12,8 @@ const { logTaskMailMode } = require('./services/taskMailService');
 const { logGoalMailMode } = require('./services/goalMailService');
 const { startGoalDueReminderJob } = require('./jobs/goalDueReminderJob');
 const { startGoalWindowReminderJob } = require('./jobs/goalWindowReminderJob');
+const { startTaskDueReminderJob } = require('./jobs/taskDueReminderJob');
+const { startIdeaDueReminderJob } = require('./jobs/ideaDueReminderJob');
 const { logGoalEntryOverrideMode } = require('./utils/fiscalQuarter');
 const logger = require('./utils/logger');
 
@@ -186,4 +188,6 @@ httpServer.listen(PORT, () => {
     console.log(`Server (HTTP + Socket.IO) is running smoothly on port ${PORT}`);
     startGoalDueReminderJob();
     startGoalWindowReminderJob();
+    startTaskDueReminderJob();
+    startIdeaDueReminderJob();
 });

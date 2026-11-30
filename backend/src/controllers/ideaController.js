@@ -137,13 +137,13 @@ exports.removeFinalApprover = async (req, res) => {
 
 /**
  * Get Dashboard (the logged-in user's own submitted ideas only)
- * GET /api/v1/ideas/dashboard
+ * GET /api/v1/ideas/dashboard?month=YYYY-MM (no month = every month)
  */
 exports.getDashboard = async (req, res) => {
 
     try {
 
-        const dashboard = await ideaService.getDashboard(req.user);
+        const dashboard = await ideaService.getDashboard(req.user, req.query);
 
         return successResponse(res, 200, "Dashboard fetched successfully.", dashboard);
 

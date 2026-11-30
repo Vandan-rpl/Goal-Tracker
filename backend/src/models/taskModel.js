@@ -54,6 +54,10 @@ const TASK_SELECT = `
     t.CFORemarksBy,
     ${fullName("cfo")} AS CFORemarksByName,
     t.CFORemarksDate,
+    t.ManagerRemarks,
+    t.ManagerRemarksBy,
+    ${fullName("mgr")} AS ManagerRemarksByName,
+    t.ManagerRemarksDate,
     t.UserRemarks,
     t.AssignedBy,
     ${fullName("assigner")} AS AssignedByName,
@@ -84,6 +88,8 @@ const TASK_JOINS = `
         ON assigner.UserID = t.AssignedBy
     LEFT JOIN dbo.Users cfo
         ON cfo.UserID = t.CFORemarksBy
+    LEFT JOIN dbo.Users mgr
+        ON mgr.UserID = t.ManagerRemarksBy
     LEFT JOIN dbo.Projects p
         ON p.ProjectID = t.ProjectID
     LEFT JOIN dbo.Users rp
@@ -121,7 +127,9 @@ const getTask = async (db, taskId, lock = false) => {
 
 /**
  * Insert a task, returns the new TaskID. `assignedBy` set = assigned by the
- * Business Head (AssignedDate = now, IsSeenByUser = 0); null = self-added.
+ * Business Head or a manager (AssignedDate = now, IsSeenByUser = 0); null =
+ * self-added. cfoRemarks / managerRemarks (the assigner's remark, in the
+ * CFO's or the manager's column) are stamped with AssignedBy and now.
  * Project tasks also pass projectId, responsiblePersonId and, for an
  * "All members" assignment, assignmentGroupId (all NULL on personal tasks).
  */
@@ -136,6 +144,7 @@ const insertTask = async (db, task) => {
         .input("Status", sql.NVarChar(20), task.status)
         .input("UserRemarks", sql.NVarChar(2000), task.userRemarks || null)
         .input("CFORemarks", sql.NVarChar(2000), task.cfoRemarks || null)
+        .input("ManagerRemarks", sql.NVarChar(2000), task.managerRemarks || null)
         .input("AssignedBy", sql.Int, task.assignedBy || null)
         .input("IsAssigned", sql.Bit, isAssigned ? 1 : 0)
         .input("CreatedBy", sql.Int, task.createdBy)
@@ -146,6 +155,7 @@ const insertTask = async (db, task) => {
             INSERT INTO dbo.Tasks
                 (UserID, TaskName, Priority, DueDate, Status,
                  CFORemarks, CFORemarksBy, CFORemarksDate,
+                 ManagerRemarks, ManagerRemarksBy, ManagerRemarksDate,
                  UserRemarks, AssignedBy, AssignedDate, CompletedDate,
                  IsSeenByUser, IsDeleted, CreatedBy, CreatedDate,
                  ProjectID, ResponsiblePersonID, AssignmentGroupID)
@@ -155,6 +165,9 @@ const insertTask = async (db, task) => {
                  @CFORemarks,
                  CASE WHEN @CFORemarks IS NULL THEN NULL ELSE @AssignedBy END,
                  CASE WHEN @CFORemarks IS NULL THEN NULL ELSE SYSDATETIME() END,
+                 @ManagerRemarks,
+                 CASE WHEN @ManagerRemarks IS NULL THEN NULL ELSE @AssignedBy END,
+                 CASE WHEN @ManagerRemarks IS NULL THEN NULL ELSE SYSDATETIME() END,
                  @UserRemarks,
                  @AssignedBy,
                  CASE WHEN @IsAssigned = 1 THEN SYSDATETIME() END,
@@ -176,6 +189,8 @@ const UPDATABLE_COLUMNS = {
     UserRemarks: sql.NVarChar(2000),
     CFORemarks: sql.NVarChar(2000),
     CFORemarksBy: sql.Int,
+    ManagerRemarks: sql.NVarChar(2000),
+    ManagerRemarksBy: sql.Int,
     IsSeenByUser: sql.Bit,
     ResponsiblePersonID: sql.Int,
 };
@@ -185,10 +200,11 @@ const UPDATABLE_COLUMNS = {
  * UPDATABLE_COLUMNS. Options:
  *   completedDate  "now" sets CompletedDate = SYSDATETIME(), "clear" sets NULL
  *   cfoRemarksDate true sets CFORemarksDate = SYSDATETIME()
+ *   managerRemarksDate true sets ManagerRemarksDate = SYSDATETIME()
  *   softDelete     true sets IsDeleted = 1
  * ModifiedDate is always set. Returns true if a row was updated.
  */
-const updateTask = async (db, taskId, values = {}, { completedDate, cfoRemarksDate = false, softDelete = false } = {}) => {
+const updateTask = async (db, taskId, values = {}, { completedDate, cfoRemarksDate = false, managerRemarksDate = false, softDelete = false } = {}) => {
 
     const request = db.request().input("TaskID", sql.Int, taskId);
     const setClauses = [];
@@ -203,6 +219,7 @@ const updateTask = async (db, taskId, values = {}, { completedDate, cfoRemarksDa
     if (completedDate === "now") setClauses.push("CompletedDate = SYSDATETIME()");
     if (completedDate === "clear") setClauses.push("CompletedDate = NULL");
     if (cfoRemarksDate) setClauses.push("CFORemarksDate = SYSDATETIME()");
+    if (managerRemarksDate) setClauses.push("ManagerRemarksDate = SYSDATETIME()");
     if (softDelete) setClauses.push("IsDeleted = 1");
     setClauses.push("ModifiedDate = SYSDATETIME()");
 
@@ -420,13 +437,36 @@ const hasDirectReports = async (db, viewerId) => {
 };
 
 /**
- * Active users with Task Tracker access (grade 303 and above), for the
- * Assign Task employee dropdown (the Business Head themselves left out)
+ * True if at least one active user with Task Tracker access (grade 303 and
+ * above) has the viewer as Reporting Manager (ReportingManagerID only, not
+ * HODID): the viewer may assign tasks to them.
  */
-const getAssignableEmployees = async (db, excludeUserId) => {
+const hasAssignableReportees = async (db, managerId) => {
+
+    const result = await db.request()
+        .input("ManagerID", sql.Int, managerId)
+        .query(`
+            SELECT TOP 1 1 AS Found
+            FROM dbo.Users u
+            WHERE u.IsActive = 1
+              AND u.UserID <> @ManagerID
+              AND u.ReportingManagerID = @ManagerID
+              AND ${goalAccessSql("u")};
+        `);
+
+    return result.recordset.length > 0;
+};
+
+/**
+ * Active users with Task Tracker access (grade 303 and above), for the
+ * Assign Task employee dropdown (the assigner themselves left out).
+ * `reportingManagerId` set = only users whose Reporting Manager is that user.
+ */
+const getAssignableEmployees = async (db, excludeUserId, { reportingManagerId = null } = {}) => {
 
     const result = await db.request()
         .input("UserID", sql.Int, excludeUserId)
+        .input("ReportingManagerID", sql.Int, reportingManagerId)
         .query(`
             SELECT
                 u.UserID,
@@ -439,6 +479,7 @@ const getAssignableEmployees = async (db, excludeUserId) => {
                 ON d.DepartmentID = u.DepartmentID
             WHERE u.IsActive = 1
               AND u.UserID <> @UserID
+              AND (@ReportingManagerID IS NULL OR u.ReportingManagerID = @ReportingManagerID)
               AND ${goalAccessSql("u")}
             ORDER BY u.FirstName, u.LastName;
         `);
@@ -449,16 +490,20 @@ const getAssignableEmployees = async (db, excludeUserId) => {
 /**
  * Active user with Task Tracker access (grade 303 and above) by id
  * ({ UserID, FullName }), or null. Used to check a task's assignee.
+ * `reportingManagerId` set = null unless that user is their Reporting
+ * Manager.
  */
-const getActiveUser = async (db, userId) => {
+const getActiveUser = async (db, userId, { reportingManagerId = null } = {}) => {
 
     const result = await db.request()
         .input("UserID", sql.Int, userId)
+        .input("ReportingManagerID", sql.Int, reportingManagerId)
         .query(`
             SELECT u.UserID, ${fullName("u")} AS FullName
             FROM dbo.Users u
             WHERE u.UserID = @UserID
               AND u.IsActive = 1
+              AND (@ReportingManagerID IS NULL OR u.ReportingManagerID = @ReportingManagerID)
               AND ${goalAccessSql("u")};
         `);
 
@@ -584,7 +629,10 @@ const getTaskMailData = async (db, taskId) => {
                 t.TaskName,
                 t.Priority,
                 t.DueDate,
+                t.Status,
+                t.AssignedBy,
                 t.CFORemarks,
+                t.ManagerRemarks,
                 t.UserID AS EmployeeID,
                 ${fullName("owner")} AS EmployeeName,
                 owner.Email AS EmployeeEmail,
@@ -594,7 +642,9 @@ const getTaskMailData = async (db, taskId) => {
                 ${fullName("assigner")} AS AssignedByName,
                 assigner.Role AS AssignedByRole,
                 ${fullName("cfo")} AS CFORemarksByName,
-                cfo.Role AS CFORemarksByRole
+                cfo.Role AS CFORemarksByRole,
+                ${fullName("mgr")} AS ManagerRemarksByName,
+                mgr.Role AS ManagerRemarksByRole
             FROM dbo.Tasks t
             INNER JOIN dbo.Users owner
                 ON owner.UserID = t.UserID
@@ -602,6 +652,8 @@ const getTaskMailData = async (db, taskId) => {
                 ON assigner.UserID = t.AssignedBy
             LEFT JOIN dbo.Users cfo
                 ON cfo.UserID = t.CFORemarksBy
+            LEFT JOIN dbo.Users mgr
+                ON mgr.UserID = t.ManagerRemarksBy
             LEFT JOIN dbo.Projects p
                 ON p.ProjectID = t.ProjectID
             LEFT JOIN dbo.Users rp
@@ -698,17 +750,20 @@ const listAssignedByMonth = async (db, { assignerId, from, to }) => {
 
 /**
  * Dashboard (every user, own tasks only): every task of the user added or
- * assigned in the current month (like My Tasks' default view), self-added
- * or assigned (by the CFO or a project Manager), project tasks included,
+ * assigned in the selected month(s) [from, to) (like the My Tasks month
+ * sheet; the current month by default), self-added
+ * or assigned (by the CFO, a Reporting Manager or a project Manager), project tasks included,
  * whatever their status. Each gets one DashboardStatus so the groups never
  * overlap: Completed, else Overdue (IS_OVERDUE, any open status past its
  * due date), else Not Started, else In Progress (Started / In Progress).
  * No 30-day limit on Completed tasks.
  */
-const listDashboardTasks = async (db, userId) => {
+const listDashboardTasks = async (db, userId, { from, to }) => {
 
     const result = await db.request()
         .input("UserID", sql.Int, userId)
+        .input("MonthFrom", sql.Date, from)
+        .input("MonthTo", sql.Date, to)
         .query(`
             SELECT
                 t.TaskID,
@@ -717,6 +772,7 @@ const listDashboardTasks = async (db, userId) => {
                 t.DueDate,
                 t.Status,
                 t.CFORemarks,
+                t.ManagerRemarks,
                 t.UserRemarks,
                 t.CompletedDate,
                 p.ProjectName,
@@ -732,10 +788,10 @@ const listDashboardTasks = async (db, userId) => {
                 ON p.ProjectID = t.ProjectID
             WHERE t.UserID = @UserID
               AND t.IsDeleted = 0
-              -- Current month only: added or assigned this month (same date
-              -- as the My Tasks month sheet).
-              AND COALESCE(t.AssignedDate, t.CreatedDate) >= CAST(DATEFROMPARTS(YEAR(${TODAY}), MONTH(${TODAY}), 1) AS DATETIME2)
-              AND COALESCE(t.AssignedDate, t.CreatedDate) <  CAST(DATEADD(MONTH, 1, DATEFROMPARTS(YEAR(${TODAY}), MONTH(${TODAY}), 1)) AS DATETIME2)
+              -- Selected month(s) only: added or assigned in [from, to) (same
+              -- date as the My Tasks month sheet).
+              AND COALESCE(t.AssignedDate, t.CreatedDate) >= CAST(@MonthFrom AS DATETIME2)
+              AND COALESCE(t.AssignedDate, t.CreatedDate) <  CAST(@MonthTo AS DATETIME2)
             ORDER BY
                 CASE WHEN t.Status = N'${TaskStatus.COMPLETED}' THEN 1 ELSE 0 END,
                 CASE WHEN t.Status = N'${TaskStatus.COMPLETED}' THEN NULL ELSE t.DueDate END,
@@ -768,6 +824,7 @@ const listReportTasks = async (db) => {
             t.Status,
             t.CompletedDate,
             t.CFORemarks,
+            t.ManagerRemarks,
             t.UserRemarks,
             ${IS_OVERDUE} AS IsOverdue,
             t.UserID,
@@ -818,6 +875,7 @@ module.exports = {
     countUnseenTasks,
     markTasksSeen,
     hasDirectReports,
+    hasAssignableReportees,
     getAssignableEmployees,
     getActiveUser,
     getTaskFilterOptions,

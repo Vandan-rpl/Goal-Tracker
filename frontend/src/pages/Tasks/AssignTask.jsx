@@ -21,6 +21,7 @@ import {
 } from "../../utils/taskStatus";
 import { worksheetControlClass, worksheetLineAddClass, worksheetLineRemoveClass } from "../../utils/goalWorksheet";
 import { formatDisplayDate } from "../../utils/dateTime";
+import useTasksAccess from "../../hooks/useTasksAccess";
 
 // Same grid look as the task sheet (components/TaskSheet).
 const COLUMNS = ["Sr.No.", "Employee", "Project", "Task Name", "Priority", "Created Date", "Due Date", "Status", ""];
@@ -50,7 +51,9 @@ const rowError = (row, today) => {
 };
 
 /**
- * Business Head: assign tasks to several employees at once. The sheet is
+ * Business Head (any employee) or Reporting Manager (their direct reports;
+ * the backend sends only those in the dropdown and checks it again on
+ * Submit): assign tasks to several employees at once. The sheet is
  * a range of months (From / To month filters, default this month): tasks
  * already assigned in it are listed read-only first, numbered in the order
  * they were assigned; when the range reaches the current month blank rows
@@ -62,6 +65,7 @@ const rowError = (row, today) => {
  * left completely blank are skipped. To change tasks: All Tasks.
  */
 const AssignTask = () => {
+  const { isBusinessHead } = useTasksAccess();
   const [employees, setEmployees] = useState([]);
   const [employeesLoading, setEmployeesLoading] = useState(true);
   const [rows, setRows] = useState(freshRows);
@@ -232,7 +236,7 @@ const AssignTask = () => {
       barSubtitle="Assign tasks"
       // badge="CFO"
       title="Assign Task"
-      description="Pick an employee on each row and type the task. Use + Add row for more, then press Submit once to assign them all. Each employee is emailed."
+      description={`Pick ${isBusinessHead ? "an employee" : "one of your direct reports"} on each row and type the task. Use + Add row for more, then press Submit once to assign them all. Each employee is emailed.`}
       actions={
         <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
           <div className="w-full sm:w-48">
@@ -275,7 +279,7 @@ const AssignTask = () => {
           </div>
         </div>
       }
-      footer="Tasks assigned in the selected months are listed first. New tasks can be added only when the range ends in the current month. Rows left completely blank are skipped. Status and User's Remarks are updated by the employee. To change assigned tasks, open All Tasks."
+      footer={`Tasks assigned in the selected months are listed first. New tasks can be added only when the range ends in the current month. Rows left completely blank are skipped. Status and User's Remarks are updated by the employee. To change assigned tasks, open ${isBusinessHead ? "All Tasks" : "Team Tasks"}.`}
     >
       {error && (
         <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700" role="alert">

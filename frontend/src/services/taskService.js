@@ -15,10 +15,11 @@ export const getTaskUnseenCount = async () => {
     return response.data.data.count;
 };
 
-// The logged-in user's dashboard: { summary, statusBreakdown,
-// priorityBreakdown, completionSnapshot, tasks }, all counted by the backend.
-export const getTaskDashboard = async () => {
-    const response = await api.get('/tasks/dashboard');
+// The logged-in user's dashboard for one month ("YYYY-MM"; omitted = the
+// current month): { summary, statusBreakdown, priorityBreakdown,
+// completionSnapshot, tasks }, all counted by the backend.
+export const getTaskDashboard = async (month) => {
+    const response = await api.get('/tasks/dashboard', { params: month ? { month } : {} });
     return response.data.data;
 };
 
@@ -134,6 +135,13 @@ export const getAssignedByMonth = async (fromMonth, toMonth = fromMonth) => {
 
 export const submitCFORemarks = async (taskId, cfoRemarks) => {
     const response = await api.post(`/tasks/${taskId}/cfo-remarks`, { cfoRemarks });
+    return response.data.data;
+};
+
+// Manager's Remarks: whoever assigned the task (a Reporting Manager), or a
+// project's creator. Returns { task, mailSent, mailWarning }.
+export const submitManagerRemarks = async (taskId, managerRemarks) => {
+    const response = await api.post(`/tasks/${taskId}/manager-remarks`, { managerRemarks });
     return response.data.data;
 };
 

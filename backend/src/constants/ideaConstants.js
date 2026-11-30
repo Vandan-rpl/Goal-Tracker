@@ -119,7 +119,17 @@ const IdeaMailEvent = Object.freeze({
   EXTENSION_REQUESTED: "extensionRequested",
   EXTENSION_APPROVED: "extensionApproved",
   EXTENSION_REJECTED: "extensionRejected",
+  DUE_REMINDER: "dueReminder",
 });
+
+// Target date reminders to the submitter (jobs/ideaDueReminderJob), same
+// timeline as the Goal Tracker and Task Tracker: 5 days and 2 days before
+// the TargetDate. notificationType is the dbo.Notifications row that
+// records the reminder.
+const IdeaDueReminderStages = Object.freeze([
+  { daysBefore: 5, notificationType: "IDEA_DUE_REMINDER_5" },
+  { daysBefore: 2, notificationType: "IDEA_DUE_REMINDER_2" },
+]);
 
 // Every status change after submit: allowed current statuses, the new status
 // (null = unchanged), who may act, the activity log action, and the email
@@ -233,6 +243,7 @@ const IDEA_TITLE_MAX_LENGTH = 200;
 const IDEA_DESCRIPTION_MAX_LENGTH = 4000;
 
 module.exports = {
+  IdeaDueReminderStages,
   IDEA_PURPOSES,
   IdeaStatus,
   IDEA_STATUSES,

@@ -56,6 +56,7 @@ const ITEM_COLUMNS = [
     render: (task) => <span className={`${tagClass} ${STATUS_TAG_CLASSES[task.ReportStatus]}`}>{task.ReportStatus}</span>,
   },
   { label: "CFO's Remarks", className: "whitespace-pre-wrap wrap-break-word", render: (task) => task.CFORemarks || "—" },
+  { label: "Manager's Remarks", className: "whitespace-pre-wrap wrap-break-word", render: (task) => task.ManagerRemarks || "—" },
   { label: "User's Remarks", className: "whitespace-pre-wrap wrap-break-word", render: (task) => task.UserRemarks || "—" },
 ];
 

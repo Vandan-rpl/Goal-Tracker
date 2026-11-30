@@ -60,3 +60,24 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Tasks_AssignmentGroupID')
     CREATE INDEX IX_Tasks_AssignmentGroupID ON dbo.Tasks(AssignmentGroupID);
 GO
+
+
+-- Add new column in task table
+ALTER TABLE dbo.Tasks ADD
+    ManagerRemarks      NVARCHAR(2000) NULL,
+    ManagerRemarksBy    INT NULL,
+    ManagerRemarksDate  DATETIME2 NULL;
+GO
+ALTER TABLE dbo.Tasks ADD CONSTRAINT FK_Tasks_ManagerRemarksBy
+    FOREIGN KEY (ManagerRemarksBy) REFERENCES dbo.Users(UserID);
+GO
+
+-- Optional: move remarks that managers already wrote today into the new column
+-- (they are currently stored as CFO Remarks).
+UPDATE t
+SET ManagerRemarks = t.CFORemarks, ManagerRemarksBy = t.CFORemarksBy, ManagerRemarksDate = t.CFORemarksDate,
+    CFORemarks = NULL, CFORemarksBy = NULL, CFORemarksDate = NULL
+FROM dbo.Tasks t
+JOIN dbo.Users u ON u.UserID = t.CFORemarksBy
+WHERE u.Role <> 'BusinessHead';
+GO

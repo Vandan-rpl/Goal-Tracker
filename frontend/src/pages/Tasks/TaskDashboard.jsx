@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
-import TaskWorkbookFrame from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
+import TaskWorkbookFrame, {
+  taskFilterControlClass,
+  taskFilterLabelClass,
+} from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
 import {
   DashboardBreakdowns,
   DashboardEmptyState,
@@ -15,7 +18,13 @@ import {
   dashboardTagClass as tagClass,
 } from "../../components/Dashboard/dashboardStyles";
 import { getTaskApiError, getTaskDashboard } from "../../services/taskService";
-import { formatTaskDate, getTaskPriorityClasses } from "../../utils/taskStatus";
+import {
+  formatMonthLabel,
+  formatTaskDate,
+  getMonthKey,
+  getTaskPriorityClasses,
+  getTodayKey,
+} from "../../utils/taskStatus";
 
 const STATUS_COLORS = {
   Completed: C.green,
@@ -43,14 +52,20 @@ const STATUS_TAG_CLASSES = {
 };
 
 /**
- * Task Tracker Dashboard: every task of the logged-in user (self-added,
- * assigned by the CFO or a project Manager, project tasks included),
- * whatever its status. Read-only. Every number comes
- * from the backend (GET /tasks/dashboard), so cards, tables and charts
- * always match. Layout pieces are shared with the Ideas dashboard
- * (components/Dashboard).
+ * Task Tracker Dashboard: the logged-in user's tasks added or assigned in
+ * the selected month (default this month; self-added, assigned by the CFO
+ * or their Reporting Manager, project tasks included), whatever their
+ * status. Read-only. Every number comes
+ * from the backend (GET /tasks/dashboard?month=YYYY-MM), so cards, tables
+ * and charts always match. Layout pieces are shared with the Ideas
+ * dashboard (components/Dashboard).
  */
 const TaskDashboard = () => {
+  const currentMonth = getMonthKey(getTodayKey());
+  const [month, setMonth] = useState(currentMonth);
+  const monthLabel = formatMonthLabel(month);
+  const isCurrentMonth = month === currentMonth;
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -58,7 +73,7 @@ const TaskDashboard = () => {
   useEffect(() => {
     let ignore = false;
 
-    getTaskDashboard()
+    getTaskDashboard(month)
       .then((result) => {
         if (!ignore) {
           setData(result);
@@ -75,7 +90,7 @@ const TaskDashboard = () => {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [month]);
 
   const summary = data?.summary;
   const tasks = data?.tasks || [];
@@ -86,7 +101,27 @@ const TaskDashboard = () => {
       barSubtitle="Dashboard"
       badge="DASHBOARD"
       title="My Dashboard"
-      description="Your tasks added or assigned this month: added by you, assigned to you by the CFO, and project tasks."
+      description={`Your tasks added or assigned in ${monthLabel}: added by you, assigned to you by the CFO or your Reporting Manager, and project tasks. Pick a month to see an earlier one.`}
+      actions={
+        <div className="w-full sm:w-48">
+          <label htmlFor="dashboard-month" className={taskFilterLabelClass}>Month</label>
+          <input
+            id="dashboard-month"
+            type="month"
+            value={month}
+            max={currentMonth}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (!value) return;
+              const next = value > currentMonth ? currentMonth : value;
+              if (next === month) return;
+              setLoading(true);
+              setMonth(next);
+            }}
+            className={taskFilterControlClass}
+          />
+        </div>
+      }
       footer="Every task is counted once: Completed, else Overdue (not Completed and past its due date), else Not Started, else In Progress (Started or In Progress)."
     >
       <DashboardError message={error} />
@@ -108,7 +143,11 @@ const TaskDashboard = () => {
           {!hasTasks ? (
             <DashboardEmptyState
               title="No tasks to show yet"
-              description="Tasks added or assigned to you this month will show up here. Add tasks in My Tasks."
+              description={
+                isCurrentMonth
+                  ? "Tasks added or assigned to you this month will show up here. Add tasks in My Tasks."
+                  : `No tasks were added or assigned to you in ${monthLabel}.`
+              }
             />
           ) : (
             <>
@@ -128,6 +167,7 @@ const TaskDashboard = () => {
                     <th className={headClass}>Due Date</th>
                     <th className={headClass}>Status</th>
                     <th className={headClass}>CFO's Remarks</th>
+                    <th className={headClass}>Manager's Remarks</th>
                     <th className={headClass}>User's Remarks</th>
                   </tr>
                 </thead>
@@ -145,6 +185,7 @@ const TaskDashboard = () => {
                         <span className={`${tagClass} ${STATUS_TAG_CLASSES[task.DashboardStatus]}`}>{task.DashboardStatus}</span>
                       </td>
                       <td className={`${cellClass} whitespace-pre-wrap wrap-break-word`}>{task.CFORemarks || "—"}</td>
+                      <td className={`${cellClass} whitespace-pre-wrap wrap-break-word`}>{task.ManagerRemarks || "—"}</td>
                       <td className={`${cellClass} whitespace-pre-wrap wrap-break-word`}>{task.UserRemarks || "—"}</td>
                     </tr>
                   ))}

@@ -1183,11 +1183,15 @@ const getIdeaMailData = async (db, ideaId) => {
  *   Closure Pending   not overdue, with a pending close request
  *   In Implementation any other Active / In Implementation idea
  * Newest first, like My Ideas.
+ * `range` = { from, to } ('YYYY-MM-DD', to exclusive): only ideas submitted
+ * in it (submitted date, like the CFO report); null = every month.
  */
-const listDashboardIdeas = async (db, userId) => {
+const listDashboardIdeas = async (db, userId, range = null) => {
 
     const result = await db.request()
         .input("UserID", sql.Int, userId)
+        .input("MonthFrom", sql.Date, range ? range.from : null)
+        .input("MonthTo", sql.Date, range ? range.to : null)
         .query(`
             SELECT
                 i.IdeaID,
@@ -1212,6 +1216,10 @@ const listDashboardIdeas = async (db, userId) => {
             ${PENDING_REQUEST_APPLY}
             WHERE i.UserID = @UserID
               AND i.Status <> N'${IdeaStatus.DRAFT}'
+              AND (@MonthFrom IS NULL OR (
+                    COALESCE(i.SubmittedDate, i.CreatedDate) >= CAST(@MonthFrom AS DATETIME2)
+                AND COALESCE(i.SubmittedDate, i.CreatedDate) <  CAST(@MonthTo AS DATETIME2)
+              ))
             ORDER BY i.CreatedDate DESC, i.IdeaID DESC;
         `);
 
@@ -1275,7 +1283,56 @@ const listReportIdeas = async (db) => {
     return result.recordset;
 };
 
+/**
+ * Target date reminders (jobs/ideaDueReminderJob): ideas being implemented
+ * (Active / In Implementation) whose TargetDate is in (minDaysLeft,
+ * maxDaysLeft] days, submitter active, no closure request waiting (the
+ * work is done), and no reminder of `notificationType` yet for the current
+ * target date (dbo.Notifications row, ReferenceType 'Idea'). A target date
+ * moved by an approved extension falls into a new window, so the reminders
+ * are sent again for it.
+ */
+const listIdeasDueForReminder = async (db, { maxDaysLeft, minDaysLeft, notificationType }) => {
+
+    const result = await db.request()
+        .input("MaxDays", sql.Int, maxDaysLeft)
+        .input("MinDays", sql.Int, minDaysLeft)
+        .input("NotificationType", sql.NVarChar(50), notificationType)
+        .query(`
+            SELECT
+                i.IdeaID,
+                i.IdeaNumber,
+                i.UserID,
+                i.Title,
+                i.TargetDate,
+                DATEDIFF(DAY, ${TODAY}, i.TargetDate) AS DaysLeft
+            FROM dbo.Ideas i
+            INNER JOIN dbo.Users u
+                ON u.UserID = i.UserID
+            ${PENDING_REQUEST_APPLY}
+            WHERE i.Status IN (${OVERDUE_STATUS_LIST})
+              AND i.TargetDate IS NOT NULL
+              AND u.IsActive = 1
+              AND ISNULL(pendingRequest.PendingRequestType, N'') <> N'${IdeaRequestType.CLOSE}'
+              AND DATEDIFF(DAY, ${TODAY}, i.TargetDate) > @MinDays
+              AND DATEDIFF(DAY, ${TODAY}, i.TargetDate) <= @MaxDays
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM dbo.Notifications n
+                  WHERE n.UserId = i.UserID
+                    AND n.ReferenceType = 'Idea'
+                    AND n.ReferenceId = i.IdeaID
+                    AND n.NotificationType = @NotificationType
+                    AND n.CreatedAt >= DATEADD(DAY, -@MaxDays, CAST(i.TargetDate AS DATETIME2))
+              )
+            ORDER BY i.TargetDate, i.IdeaID;
+        `);
+
+    return result.recordset;
+};
+
 module.exports = {
+    listIdeasDueForReminder,
     listDashboardIdeas,
     listReportIdeas,
     getLeadOptions,

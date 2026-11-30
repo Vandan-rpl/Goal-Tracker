@@ -26,6 +26,8 @@ const TaskAction = Object.freeze({
   STATUS_CHANGED: "StatusChanged",
   CFO_REMARK_ADDED: "CFORemarkAdded",
   CFO_REMARK_UPDATED: "CFORemarkUpdated",
+  MANAGER_REMARK_ADDED: "ManagerRemarkAdded",
+  MANAGER_REMARK_UPDATED: "ManagerRemarkUpdated",
   USER_REMARK_UPDATED: "UserRemarkUpdated",
   DELETED: "Deleted",
 });
@@ -34,7 +36,17 @@ const TaskAction = Object.freeze({
 const TaskMailEvent = Object.freeze({
   ASSIGNED: "assigned",
   CFO_REMARK: "cfoRemark",
+  MANAGER_REMARK: "managerRemark",
+  DUE_REMINDER: "dueReminder",
 });
+
+// Due date reminders to the task's owner (jobs/taskDueReminderJob), same
+// timeline as the Goal Tracker: 5 days and 2 days before the Due Date.
+// notificationType is the dbo.Notifications row that records the reminder.
+const TaskDueReminderStages = Object.freeze([
+  { daysBefore: 5, notificationType: "TASK_DUE_REMINDER_5" },
+  { daysBefore: 2, notificationType: "TASK_DUE_REMINDER_2" },
+]);
 
 // Same roles as the Ideas module (IDEA_VIEW_ALL_ROLES), upper-cased.
 // BusinessHead is the CFO role in this app.
@@ -66,6 +78,7 @@ module.exports = {
   TASK_STATUSES,
   TaskAction,
   TaskMailEvent,
+  TaskDueReminderStages,
   TASK_BUSINESS_HEAD_ROLE,
   TASK_VIEW_ALL_ROLES,
   TASK_MANAGER_ROLE,

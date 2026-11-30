@@ -40,8 +40,9 @@ export const removeIdeaFinalApprover = async (userId) => {
 
 // The logged-in user's dashboard: { summary, statusBreakdown,
 // purposeBreakdown, completionSnapshot, ideas }, all counted by the backend.
-export const getIdeaDashboard = async () => {
-    const response = await api.get('/ideas/dashboard');
+// month = "YYYY-MM" (ideas submitted that month); omitted = every month.
+export const getIdeaDashboard = async (month) => {
+    const response = await api.get('/ideas/dashboard', { params: month ? { month } : {} });
     return response.data.data;
 };
 

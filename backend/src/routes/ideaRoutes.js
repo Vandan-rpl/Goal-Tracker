@@ -81,9 +81,9 @@ router.delete(
 );
 
 /**
- * Dashboard (the logged-in user's own submitted ideas; no params, so no
- * other user's data can be asked for)
- * GET /api/v1/ideas/dashboard
+ * Dashboard (the logged-in user's own submitted ideas; only a month param,
+ * so no other user's data can be asked for)
+ * GET /api/v1/ideas/dashboard?month=YYYY-MM (no month = every month)
  */
 router.get(
     "/dashboard",

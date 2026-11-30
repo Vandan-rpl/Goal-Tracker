@@ -5,7 +5,8 @@ import {
   TASK_PRIORITIES,
   TASK_REMARKS_MAX,
   TASK_STATUSES,
-  PROJECT_REMARKS_LABEL,
+  CFO_REMARKS_LABEL,
+  MANAGER_REMARKS_LABEL,
   formatTaskDateTime,
   getAssignerLabel,
 } from "../../utils/taskStatus";
@@ -298,17 +299,20 @@ export default function TaskFormDialog({ task = null, onClose, onSaved }) {
             </table>
           </div>
 
-          {!isNew && task.CFORemarks && (
-            <div className="border border-[#cbd4e2] bg-[#f2f3f8] p-3">
-              <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-[#30415f]">{task?.ProjectID ? PROJECT_REMARKS_LABEL : "CFO's Remarks"}</p>
-              <p className="whitespace-pre-wrap text-sm text-slate-800">{task.CFORemarks}</p>
-              {task.CFORemarksDate && (
+          {!isNew && [
+            [CFO_REMARKS_LABEL, task.CFORemarks, task.CFORemarksByName, task.CFORemarksDate],
+            [MANAGER_REMARKS_LABEL, task.ManagerRemarks, task.ManagerRemarksByName, task.ManagerRemarksDate],
+          ].filter(([, remarks]) => remarks).map(([label, remarks, byName, date]) => (
+            <div key={label} className="border border-[#cbd4e2] bg-[#f2f3f8] p-3">
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-[#30415f]">{label}</p>
+              <p className="whitespace-pre-wrap text-sm text-slate-800">{remarks}</p>
+              {date && (
                 <p className="mt-1 text-[11px] text-slate-500">
-                  {task.CFORemarksByName ? `${task.CFORemarksByName}, ` : ""}{formatTaskDateTime(task.CFORemarksDate)}
+                  {byName ? `${byName}, ` : ""}{formatTaskDateTime(date)}
                 </p>
               )}
             </div>
-          )}
+          ))}
 
           <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-200 pt-4 sm:flex-row">
             <button

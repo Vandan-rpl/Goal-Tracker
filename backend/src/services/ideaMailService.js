@@ -142,6 +142,20 @@ const IDEA_MAIL_EVENTS = Object.freeze({
             ["Rejection remark", context.remark],
         ],
     },
+    // jobs/ideaDueReminderJob: context = { daysLeft }.
+    [IdeaMailEvent.DUE_REMINDER]: {
+        recipient: IdeaMailRecipient.SUBMITTER,
+        purpose: "Target date approaching",
+        actionRequired: false,
+        message: (idea, context) =>
+            `This is a reminder that the target date of your idea is in ${pluralDays(context.daysLeft)}. ` +
+            `Please complete its implementation and request closure in ${PORTAL_NAME} before the target date, ` +
+            "or request an extension if you need more time.",
+        details: (idea) => [
+            ["Status", getIdeaStatusLabel(idea.Status)],
+            ["Target date", formatDate(idea.TargetDate)],
+        ],
+    },
 });
 
 const ACTION_REQUIRED_NOTE =
@@ -221,6 +235,8 @@ const buildHtml = (definition, idea, context, recipient, testRecipient) => {
  *                                    remark / extension reason for requests)
  * @param {*} [context.newTargetDate] / previousTargetDate / requestedTargetDate
  *                                    extension request emails only
+ * @param {number} [context.daysLeft] due reminder email only
+ * @returns {Promise<{ sent: boolean }>}
  */
 const sendIdeaMail = async (event, context = {}) => {
     const definition = IDEA_MAIL_EVENTS[event];
@@ -229,12 +245,12 @@ const sendIdeaMail = async (event, context = {}) => {
     try {
         if (!definition) {
             logger.error(`[IDEA MAIL FAILED] ${logTag}: unknown event.`);
-            return;
+            return { sent: false };
         }
 
         if (String(process.env.IDEA_MAIL_ENABLED || "").trim().toLowerCase() === "false") {
             logger.info(`[IDEA MAIL SKIPPED] ${logTag}: idea emails are turned off (IDEA_MAIL_ENABLED=false).`);
-            return;
+            return { sent: false };
         }
 
         const pool = await poolPromise;
@@ -242,7 +258,7 @@ const sendIdeaMail = async (event, context = {}) => {
 
         if (!idea) {
             logger.error(`[IDEA MAIL FAILED] ${logTag}: idea not found.`);
-            return;
+            return { sent: false };
         }
 
         const { prefix, idColumn, label } = definition.recipient;
@@ -258,17 +274,17 @@ const sendIdeaMail = async (event, context = {}) => {
 
         if (!recipient.id) {
             logger.warn(`[IDEA MAIL SKIPPED] ${logTag}: the idea has no ${label}.`);
-            return;
+            return { sent: false };
         }
 
         if (!recipient.isActive) {
             logger.warn(`[IDEA MAIL SKIPPED] ${logTag}: recipient is inactive.`);
-            return;
+            return { sent: false };
         }
 
         if (!recipient.email) {
             logger.warn(`[IDEA MAIL SKIPPED] ${logTag}: recipient has no email.`);
-            return;
+            return { sent: false };
         }
 
         const redirectTo = String(process.env.IDEA_MAIL_REDIRECT_TO || "").trim();
@@ -281,8 +297,10 @@ const sendIdeaMail = async (event, context = {}) => {
         });
 
         logger.info(`[IDEA MAIL SENT] ${logTag}${redirectTo ? ` redirectedTo=${redirectTo}` : ""}`);
+        return { sent: true };
     } catch (error) {
         logger.error(`[IDEA MAIL FAILED] ${logTag}: ${error && error.message ? error.message : error}`);
+        return { sent: false };
     }
 };
 

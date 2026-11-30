@@ -8,7 +8,13 @@ import TaskWorkbookFrame, {
   taskFilterLabelClass as filterLabelClass,
   taskSecondaryButtonClass,
 } from "../TaskWorkbookFrame/TaskWorkbookFrame";
-import { deleteTask, getTaskApiError, markTasksSeen, submitCFORemarks } from "../../services/taskService";
+import {
+  deleteTask,
+  getTaskApiError,
+  markTasksSeen,
+  submitCFORemarks,
+  submitManagerRemarks,
+} from "../../services/taskService";
 import { taskUnseenCountReceived } from "../../redux/slices/taskSlice";
 import { worksheetControlClass } from "../../utils/goalWorksheet";
 import {
@@ -19,6 +25,8 @@ import {
   formatTaskDate,
   formatTaskDateTime,
   getAssignerLabel,
+  CFO_REMARKS_LABEL,
+  MANAGER_REMARKS_LABEL,
 } from "../../utils/taskStatus";
 import DateInput from "../DateInput/DateInput";
 
@@ -54,12 +62,32 @@ const PRIORITY_LABEL_CLASSES = {
   Low: "border-slate-200 bg-white text-slate-600",
 };
 
+// The two remarks columns (see utils/taskStatus).
+const REMARKS = {
+  cfo: {
+    key: "cfo",
+    label: CFO_REMARKS_LABEL,
+    field: "CFORemarks",
+    dateField: "CFORemarksDate",
+    canEdit: "CanEditCFORemarks",
+    submit: submitCFORemarks,
+  },
+  manager: {
+    key: "manager",
+    label: MANAGER_REMARKS_LABEL,
+    field: "ManagerRemarks",
+    dateField: "ManagerRemarksDate",
+    canEdit: "CanEditManagerRemarks",
+    submit: submitManagerRemarks,
+  },
+};
+
 const labelClass = "inline-flex border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap";
 
 /**
  * Team Tasks / All Tasks: workbook frame with summary counts, filters, the
  * task grid and row actions. Columns: Sr.No. | [Employee Name | Department]
- * | Task Name | Priority | Due Date | Status | CFO's Remarks | User's Remarks
+ * | Task Name | Priority | Due Date | Status | CFO's Remarks | Manager's Remarks | User's Remarks
  * [| Actions]. Which controls show comes from each row's Can* flags (the
  * backend checks the same rules).
  *
@@ -73,8 +101,8 @@ const labelClass = "inline-flex border px-1.5 py-0.5 text-[10px] font-semibold w
  *   groupByEmployee        one collapsible row per employee; click it to
  *                          list that employee's tasks underneath
  *   allowAdd              Add Task button
- *   cfoEditable            CFO's Remarks editable with Submit (rows with
- *                          CanEditCFORemarks)
+ *   cfoEditable            CFO's / Manager's Remarks editable with Submit
+ *                          (rows with CanEditCFORemarks / CanEditManagerRemarks)
  *   markSeenOnLoad         highlight unseen rows as New and mark them seen
  *   initialFilters         filter values to start with (e.g. { employeeId })
  *   headerActions          extra controls on the right of the title
@@ -120,8 +148,9 @@ export default function TaskListView({
   const [deleting, setDeleting] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  const [cfoDrafts, setCfoDrafts] = useState({});
-  const [cfoSavingId, setCfoSavingId] = useState(null);
+  // Remarks drafts / saving, keyed "<kind>:<TaskID>" (kind = cfo | manager).
+  const [remarkDrafts, setRemarkDrafts] = useState({});
+  const [remarkSavingKey, setRemarkSavingKey] = useState(null);
 
   // groupByEmployee: UserIDs whose task rows are shown.
   const [expandedIds, setExpandedIds] = useState(() => new Set());
@@ -161,7 +190,7 @@ export default function TaskListView({
         const list = (await loadTasks(params)) || [];
         if (ignore) return;
         setTasks(list);
-        setCfoDrafts({});
+        setRemarkDrafts({});
 
         if (markSeenOnLoad) {
           const unseenIds = list.filter((task) => !task.IsSeenByUser).map((task) => task.TaskID);
@@ -322,48 +351,53 @@ export default function TaskListView({
     }
   };
 
-  const cfoDraftOf = (task) => cfoDrafts[task.TaskID] ?? task.CFORemarks ?? "";
+  const draftKey = (kind, task) => `${kind.key}:${task.TaskID}`;
+  const remarkDraftOf = (kind, task) => remarkDrafts[draftKey(kind, task)] ?? task[kind.field] ?? "";
 
-  const handleCfoSubmit = async (task) => {
-    const remarks = cfoDraftOf(task).trim();
+  const handleRemarkSubmit = async (kind, task) => {
+    const remarks = remarkDraftOf(kind, task).trim();
+    const key = draftKey(kind, task);
     try {
-      setCfoSavingId(task.TaskID);
-      const result = await submitCFORemarks(task.TaskID, remarks);
+      setRemarkSavingKey(key);
+      const result = await kind.submit(task.TaskID, remarks);
       if (result?.mailWarning) toast.warning(`Remark saved. ${result.mailWarning}`);
       else toast.success(`Remark saved and emailed to ${task.EmployeeName || "the employee"}.`);
       reload();
     } catch (err) {
-      const apiError = getTaskApiError(err, "Failed to save CFO's Remarks.");
+      const apiError = getTaskApiError(err, `Failed to save ${kind.label}.`);
       toast.error([apiError.message, ...apiError.details].join(" "));
     } finally {
-      setCfoSavingId(null);
+      setRemarkSavingKey(null);
     }
   };
 
-  const renderCfoRemarks = (task) => {
-    if (cfoEditable && task.CanEditCFORemarks) {
-      const draft = cfoDraftOf(task);
-      const changed = draft.trim() !== (task.CFORemarks || "").trim();
-      const saving = cfoSavingId === task.TaskID;
+  // One remarks cell: editable with Submit when `cfoEditable` and the row's
+  // Can* flag allow it, otherwise read-only.
+  const renderRemarks = (kind, task) => {
+    if (cfoEditable && task[kind.canEdit]) {
+      const key = draftKey(kind, task);
+      const draft = remarkDraftOf(kind, task);
+      const changed = draft.trim() !== (task[kind.field] || "").trim();
+      const saving = remarkSavingKey === key;
       return (
         <div className="min-w-[230px]">
           <textarea
             rows={2}
             maxLength={TASK_REMARKS_MAX}
             value={draft}
-            onChange={(e) => setCfoDrafts((current) => ({ ...current, [task.TaskID]: e.target.value }))}
+            onChange={(e) => setRemarkDrafts((current) => ({ ...current, [key]: e.target.value }))}
             disabled={saving}
             placeholder="Add a remark..."
-            aria-label={`CFO's Remarks for ${task.TaskName}`}
+            aria-label={`${kind.label} for ${task.TaskName}`}
             className={`${worksheetControlClass} min-h-[52px] resize-y border-[#d5dce5] bg-white`}
           />
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <span className="text-[10px] text-slate-500">
-              {task.CFORemarksDate ? `Last: ${formatTaskDateTime(task.CFORemarksDate)}` : ""}
+              {task[kind.dateField] ? `Last: ${formatTaskDateTime(task[kind.dateField])}` : ""}
             </span>
             <button
               type="button"
-              onClick={() => handleCfoSubmit(task)}
+              onClick={() => handleRemarkSubmit(kind, task)}
               disabled={saving || !changed || !draft.trim()}
               className="cursor-pointer bg-[#2c3e82] px-3 py-1 text-[11px] font-semibold text-white shadow-sm transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-30"
             >
@@ -374,12 +408,12 @@ export default function TaskListView({
       );
     }
 
-    if (!task.CFORemarks) return <span className="text-slate-400">—</span>;
+    if (!task[kind.field]) return <span className="text-slate-400">—</span>;
     return (
       <div className="max-w-xs">
-        <p className="whitespace-pre-wrap break-words">{task.CFORemarks}</p>
-        {task.CFORemarksDate && (
-          <p className="mt-0.5 text-[10px] text-slate-500">{formatTaskDateTime(task.CFORemarksDate)}</p>
+        <p className="whitespace-pre-wrap break-words">{task[kind.field]}</p>
+        {task[kind.dateField] && (
+          <p className="mt-0.5 text-[10px] text-slate-500">{formatTaskDateTime(task[kind.dateField])}</p>
         )}
       </div>
     );
@@ -393,7 +427,8 @@ export default function TaskListView({
     "Priority",
     "Due Date",
     "Status",
-    "CFO's Remarks",
+    CFO_REMARKS_LABEL,
+    MANAGER_REMARKS_LABEL,
     "User's Remarks",
     ...(hasActions ? ["Actions"] : []),
   ];
@@ -451,7 +486,8 @@ export default function TaskListView({
             )}
           </div>
         </td>
-        <td className={cellClass}>{renderCfoRemarks(task)}</td>
+        <td className={cellClass}>{renderRemarks(REMARKS.cfo, task)}</td>
+        <td className={cellClass}>{renderRemarks(REMARKS.manager, task)}</td>
         <td className={`${cellClass} min-w-[180px]`}>
           {task.UserRemarks ? (
             <p className="max-w-xs whitespace-pre-wrap break-words">{task.UserRemarks}</p>

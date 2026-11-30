@@ -19,7 +19,8 @@ import {
   TASK_PRIORITIES,
   TASK_REMARKS_MAX,
   TASK_STATUSES,
-  PROJECT_REMARKS_LABEL,
+  CFO_REMARKS_LABEL,
+  MANAGER_REMARKS_LABEL,
   getAssignerLabel,
   getTodayKey,
 } from "../../utils/taskStatus";
@@ -53,10 +54,10 @@ const draftFromTask = (task) => ({
 
 const BASE_COLUMNS = ["Sr.No.", "Task Name", "Priority", "Created Date", "Due Date", "Status"];
 const projectColumns = (showResponsible) => ["Assigned To", ...(showResponsible ? ["Responsible Person"] : [])];
-// The remarks column is "Manager / CFO Remarks" on the project page (the
-// assigning Manager or the Business Head writes there).
+// CFO's Remarks (editable here by the CFO) and Manager's Remarks (shown
+// here; the assigning manager edits it on Team Tasks).
 const endColumns = (isProject, showRemarks = true) => [
-  ...(showRemarks ? [isProject ? PROJECT_REMARKS_LABEL : "CFO's Remarks"] : []),
+  ...(showRemarks ? [CFO_REMARKS_LABEL, MANAGER_REMARKS_LABEL] : []),
   "User's Remarks",
   "",
 ];
@@ -150,7 +151,7 @@ const toSheetItems = (tasks, collapseGroups) => {
  *   showGroupHeaders  a name row above each employee's tasks
  *   newTaskIds      Set of TaskIDs to highlight as New
  *   onSaved(employeeId)  reload that employee's tasks after a change
- *   showCfoRemarks  false hides the CFO's Remarks column
+ *   showCfoRemarks  false hides the CFO's and Manager's Remarks columns
  *   ownProjects     own mode outside a project (My Tasks): the user's
  *                   projects [{ ProjectID, ProjectName }], or null while
  *                   loading. Adds a Project column; a new row can pick one
@@ -169,7 +170,7 @@ export default function TaskSheet({
 }) {
   const isAssignMode = mode === "assign";
   const { user } = useAuth();
-  const remarksLabel = project ? PROJECT_REMARKS_LABEL : "CFO's Remarks";
+  const remarksLabel = CFO_REMARKS_LABEL;
   const collapseGroups = Boolean(project) && isAssignMode;
 
   const [drafts, setDrafts] = useState({}); // rowKey -> draft (edited rows only)
@@ -721,6 +722,12 @@ export default function TaskSheet({
           </td>
           )}
 
+          {showCfoRemarks && (
+          <td className={`${cellClass} min-w-[220px]`}>
+            <div className={`${readOnlyClass} whitespace-pre-wrap break-words`}>{task?.ManagerRemarks || ""}</div>
+          </td>
+          )}
+
           <td className={`${cellClass} min-w-[220px]`}>
             {editable.userRemarks ? (
               <textarea
@@ -895,6 +902,10 @@ export default function TaskSheet({
 
           <td className={`${cellClass} min-w-[220px]`}>
             <div className={`${readOnlyClass} text-slate-400`}>Per member — expand to view or add</div>
+          </td>
+
+          <td className={`${cellClass} min-w-[220px]`}>
+            <div className={`${readOnlyClass} text-slate-400`}>Per member</div>
           </td>
 
           <td className={`${cellClass} min-w-[220px]`}>

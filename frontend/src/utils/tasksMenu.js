@@ -17,6 +17,8 @@ export const TASKS_ACCESS = {
   // Business Head or Admin (Admin is read-only, like All Ideas).
   VIEW_ALL: "viewAll",
   BUSINESS_HEAD: "businessHead",
+  // The CFO, or a Reporting Manager with direct reports.
+  CAN_ASSIGN: "canAssign",
 };
 
 export const TASKS_MENU = [
@@ -47,7 +49,7 @@ export const TASKS_MENU = [
     key: "assign",
     label: "Assign Task",
     path: "/tasks/assign",
-    access: TASKS_ACCESS.BUSINESS_HEAD,
+    access: TASKS_ACCESS.CAN_ASSIGN,
     section: "Organization",
     icon: "M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z",
   },
@@ -69,8 +71,9 @@ export const TASKS_MENU = [
   },
 ];
 
-export const canAccessTasksItem = (item, { isBusinessHead, canViewAll, hasDirectReports }) => {
+export const canAccessTasksItem = (item, { isBusinessHead, canViewAll, hasDirectReports, canAssignTasks }) => {
   if (item.access === TASKS_ACCESS.VIEW_ALL) return Boolean(canViewAll);
+  if (item.access === TASKS_ACCESS.CAN_ASSIGN) return Boolean(canAssignTasks);
   if (item.access === TASKS_ACCESS.BUSINESS_HEAD) return Boolean(isBusinessHead);
   if (item.access === TASKS_ACCESS.HAS_REPORTEES) return Boolean(hasDirectReports);
   return true;

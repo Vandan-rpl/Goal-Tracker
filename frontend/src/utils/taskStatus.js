@@ -19,17 +19,23 @@ export const TASK_REMARKS_MAX = 2000;
 // Self-added / Assigned filter (backend `source`).
 export const TASK_SOURCES = [
   { value: "self", label: "Self-added" },
-  { value: "assigned", label: "Assigned (CFO)" },
+  { value: "assigned", label: "Assigned" },
 ];
 
-// Who assigned a task: the Business Head, or a Manager in their project.
+// Who assigned a task: "CFO" for the Business Head, otherwise the assigner's
+// name (a Reporting Manager, or a project creator), whatever their Role -
+// same rule as the task emails (backend taskMailService).
 export const getAssignerLabel = (task) =>
-  String(task?.AssignedByRole || "").toLowerCase() === "manager"
-    ? `${task.AssignedByName || "Manager"} (Manager)`
-    : "CFO";
+  String(task?.AssignedByRole || "").toLowerCase() === "businesshead"
+    ? "CFO"
+    : task?.AssignedByName || "Manager";
 
-// Remarks column / label: "Manager / CFO Remarks" on project tasks.
-export const PROJECT_REMARKS_LABEL = "Manager / CFO Remarks";
+// The two remarks columns, kept separate: CFO's Remarks (the CFO only;
+// "Assigned by CFO" by default on tasks the CFO assigns) and Manager's
+// Remarks (whoever assigned the task, or a project's creator; "Assigned by
+// Reporting Manager" by default on tasks a Reporting Manager assigns).
+export const CFO_REMARKS_LABEL = "CFO's Remarks";
+export const MANAGER_REMARKS_LABEL = "Manager's Remarks";
 
 const STATUS_CLASSES = {
   "Not Started": "bg-gray-100 text-gray-700",

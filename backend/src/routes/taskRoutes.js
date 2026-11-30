@@ -33,7 +33,7 @@ router.get("/access", verifyTaskUser, taskController.getAccess);
 router.get("/unseen-count", verifyTaskUser, taskController.getUnseenCount);
 
 /**
- * Dashboard (the logged-in user's own tasks; no params, so no other
+ * Dashboard (the logged-in user's own tasks; only a month param, so no other
  * user's data can be asked for)
  * GET /api/v1/tasks/dashboard
  */
@@ -227,6 +227,12 @@ router.put("/:taskId", verifyTaskUser, taskController.updateTask);
  * POST /api/v1/tasks/:taskId/cfo-remarks
  */
 router.post("/:taskId/cfo-remarks", verifyTaskUser, taskController.submitCFORemarks);
+
+/**
+ * Submit Manager's Remarks (whoever assigned the task, or the project's creator)
+ * POST /api/v1/tasks/:taskId/manager-remarks
+ */
+router.post("/:taskId/manager-remarks", verifyTaskUser, taskController.submitManagerRemarks);
 
 /**
  * Delete Task (soft delete)

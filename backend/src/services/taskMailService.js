@@ -9,7 +9,8 @@ const { TaskMailEvent } = require("../constants/taskConstants");
  * ============================================================
  * Task Mail Service
  * Task Tracker emails to the employee: a task assigned by the Business
- * Head, and a new or changed CFO's Remark.
+ * Head or their Reporting Manager, a new or changed Manager / CFO Remark,
+ * and due date reminders (jobs/taskDueReminderJob).
  *
  * sendTaskMail is called only after the change has committed and never
  * throws. Unlike idea emails it is awaited and reports { sent, reason }, so
@@ -39,16 +40,22 @@ const logTaskMailMode = () => {
     }
 };
 
+// 1 -> "1 day", 3 -> "3 days".
+const dayText = (days) => `${days} day${Number(days) === 1 ? "" : "s"}`;
+
 // " - Project: X" on project task subjects, "" on personal tasks.
 const projectSuffix = (task) => (task.ProjectName ? ` - Project: ${task.ProjectName}` : "");
 
-// Who acted: "CFO", or a Manager by name (project tasks).
-const actorLabel = (role, name) =>
-    String(role || "").toUpperCase() === "MANAGER" ? `${name || "your Manager"} (Manager)` : "CFO";
+// Who acted: "CFO" (Business Head), or anyone else by name - a Reporting
+// Manager or a project creator, whatever their Users.Role.
+const isCfoRole = (role) => String(role || "").toUpperCase() === "BUSINESSHEAD";
 
-// The same at the start of a sentence: "The CFO" / "Name (Manager)".
+const actorLabel = (role, name) =>
+    isCfoRole(role) ? "CFO" : name || "your Manager";
+
+// The same at the start of a sentence: "The CFO" / "Name".
 const actorSentence = (role, name) =>
-    String(role || "").toUpperCase() === "MANAGER" ? actorLabel(role, name) : "The CFO";
+    isCfoRole(role) ? "The CFO" : actorLabel(role, name);
 
 /**
  * Event -> subject, opening line and detail rows ([label, value]; empty
@@ -60,7 +67,7 @@ const TASK_MAIL_EVENTS = Object.freeze({
         subject: (task) => `New task assigned to you by ${actorLabel(task.AssignedByRole, task.AssignedByName)}${projectSuffix(task)}`,
         message: (task) => (task.ProjectName
             ? `${actorSentence(task.AssignedByRole, task.AssignedByName)} has assigned a new task to you in the project "${task.ProjectName}".`
-            : "The CFO has assigned a new task to you."),
+            : `${actorSentence(task.AssignedByRole, task.AssignedByName)} has assigned a new task to you.`),
         details: (task) => [
             ["Project", task.ProjectName],
             ["Task Name", task.TaskName],
@@ -80,6 +87,30 @@ const TASK_MAIL_EVENTS = Object.freeze({
             ["Remark", task.CFORemarks],
         ],
     },
+    [TaskMailEvent.MANAGER_REMARK]: {
+        subject: (task) => `${actorLabel(task.ManagerRemarksByRole, task.ManagerRemarksByName)} added a remark on your task${projectSuffix(task)}`,
+        message: (task) => `${actorSentence(task.ManagerRemarksByRole, task.ManagerRemarksByName)} has added a remark on your task.`,
+        details: (task) => [
+            ["Project", task.ProjectName],
+            ["Task Name", task.TaskName],
+            ["Remark", task.ManagerRemarks],
+        ],
+    },
+    // jobs/taskDueReminderJob: context = { daysLeft }.
+    [TaskMailEvent.DUE_REMINDER]: {
+        subject: (task, context) => `Reminder: your task is due in ${dayText(context.daysLeft)}${projectSuffix(task)}`,
+        message: (task, context) =>
+            `This is a reminder that your task is due in ${dayText(context.daysLeft)}. ` +
+            "Please complete it and update its Status in My Tasks before the due date.",
+        details: (task) => [
+            ["Project", task.ProjectName],
+            ["Task Name", task.TaskName],
+            ["Priority", task.Priority],
+            ["Due Date", formatDate(task.DueDate)],
+            ["Status", task.Status],
+            ["Assigned By", task.AssignedBy ? actorLabel(task.AssignedByRole, task.AssignedByName) : null],
+        ],
+    },
 });
 
 const escapeHtml = (value) =>
@@ -97,8 +128,8 @@ const myTasksLink = () => {
     return `${baseUrl}/tasks/my-tasks`;
 };
 
-const buildHtml = (definition, task, testRecipient) => {
-    const rows = definition.details(task)
+const buildHtml = (definition, task, testRecipient, context = {}) => {
+    const rows = definition.details(task, context)
         .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== "");
 
     const rowHtml = rows
@@ -117,7 +148,7 @@ const buildHtml = (definition, task, testRecipient) => {
             <div style="font-family: Arial, sans-serif; font-size: 14px; color: #222;">
                 ${testBanner}
                 <h3>Dear ${escapeHtml(task.EmployeeName || "there")},</h3>
-                <p>${escapeHtml(definition.message(task))}</p>
+                <p>${escapeHtml(definition.message(task, context))}</p>
                 <table style="border-collapse: collapse; margin: 12px 0;">${rowHtml}
                 </table>
                 <a href="${escapeHtml(myTasksLink())}" style="background-color: #4CAF50; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">Open My Tasks</a>
@@ -132,9 +163,10 @@ const buildHtml = (definition, task, testRecipient) => {
  *
  * @param {string} event    TaskMailEvent value
  * @param {number} taskId
+ * @param {object} [context] extra values for the event (DUE_REMINDER: { daysLeft })
  * @returns {Promise<{ sent: boolean, reason?: string }>}
  */
-const sendTaskMail = async (event, taskId) => {
+const sendTaskMail = async (event, taskId, context = {}) => {
     const definition = TASK_MAIL_EVENTS[event];
     let logTag = `task=${taskId} event=${event}`;
 
@@ -170,12 +202,12 @@ const sendTaskMail = async (event, taskId) => {
         }
 
         const redirectTo = redirectAddress();
-        const subject = definition.subject(task);
+        const subject = definition.subject(task, context);
 
         await sendEmail({
             to: redirectTo || recipient.email,
             subject: redirectTo ? `[TEST] ${subject} (for ${recipient.email})` : subject,
-            html: buildHtml(definition, task, redirectTo ? recipient : null),
+            html: buildHtml(definition, task, redirectTo ? recipient : null, context),
         });
 
         logger.info(`[TASK MAIL SENT] ${logTag}${redirectTo ? ` redirectedTo=${redirectTo}` : ""}`);

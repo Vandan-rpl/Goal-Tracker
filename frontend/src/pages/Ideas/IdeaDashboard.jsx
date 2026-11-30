@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
-import TaskWorkbookFrame from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
+import TaskWorkbookFrame, {
+  taskFilterControlClass,
+  taskFilterLabelClass,
+} from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
 import IdeaStatusBadge from "../../components/IdeaStatusBadge/IdeaStatusBadge";
 import {
   DashboardBreakdowns,
@@ -15,7 +18,8 @@ import {
   dashboardHeadClass as headClass,
 } from "../../components/Dashboard/dashboardStyles";
 import { getIdeaApiError, getIdeaDashboard } from "../../services/ideaService";
-import { formatIdeaDate } from "../../utils/ideaStatus";
+import { formatIdeaDate, getTodayKey } from "../../utils/ideaStatus";
+import { formatMonthLabel, getMonthKey } from "../../utils/taskStatus";
 
 const STATUS_COLORS = {
   "HOD/Manager approval pending": C.amber,
@@ -37,20 +41,34 @@ const purposeColors = (rows = []) =>
 
 /**
  * Innovation Ideas Dashboard: ideas the logged-in user submitted (no
- * Drafts; not ideas they only review or approve). Read-only. Every number
- * comes from the backend (GET /ideas/dashboard), so cards, tables and
- * charts always match. Same layout as the Task Tracker dashboard
+ * Drafts; not ideas they only review or approve) in the selected month
+ * (default this month, by submitted date). Read-only. Every number comes
+ * from the backend
+ * (GET /ideas/dashboard?month=YYYY-MM), so cards, tables and charts always
+ * match. Same layout and month picker as the Task Tracker dashboard
  * (components/Dashboard).
  */
 const IdeaDashboard = () => {
+  const currentMonth = getMonthKey(getTodayKey());
+  const [month, setMonth] = useState(currentMonth);
+  const monthLabel = formatMonthLabel(month);
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const changeMonth = (value) => {
+    if (!value) return;
+    const next = value > currentMonth ? currentMonth : value;
+    if (next === month) return;
+    setLoading(true);
+    setMonth(next);
+  };
+
   useEffect(() => {
     let ignore = false;
 
-    getIdeaDashboard()
+    getIdeaDashboard(month)
       .then((result) => {
         if (!ignore) {
           setData(result);
@@ -67,7 +85,7 @@ const IdeaDashboard = () => {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [month]);
 
   const summary = data?.summary;
   const ideas = data?.ideas || [];
@@ -79,7 +97,20 @@ const IdeaDashboard = () => {
       barSubtitle="Dashboard"
       badge="DASHBOARD"
       title="My Dashboard"
-      description="Ideas you have submitted. Drafts are not included."
+      description={`Ideas you submitted in ${monthLabel}. Drafts are not included. Pick a month to see an earlier one.`}
+      actions={
+        <div className="w-full sm:w-48">
+          <label htmlFor="idea-dashboard-month" className={taskFilterLabelClass}>Month</label>
+          <input
+            id="idea-dashboard-month"
+            type="month"
+            value={month}
+            max={currentMonth}
+            onChange={(e) => changeMonth(e.target.value)}
+            className={taskFilterControlClass}
+          />
+        </div>
+      }
       footer="Final approval moves an idea straight to In Implementation. The In Implementation card counts every idea being implemented, overdue ones included; in the Status Breakdown an idea past its target date counts as Overdue only. Rejected ideas are shown only in the Rejected card."
     >
       <DashboardError message={error} />
@@ -104,7 +135,11 @@ const IdeaDashboard = () => {
           {!hasIdeas ? (
             <DashboardEmptyState
               title="No ideas to show yet"
-              description="Ideas you submit will show up here. Share an idea to get started."
+              description={
+                month === currentMonth
+                  ? "Ideas you submit will show up here. Share an idea to get started."
+                  : `You did not submit any ideas in ${monthLabel}.`
+              }
             />
           ) : (
             <>
