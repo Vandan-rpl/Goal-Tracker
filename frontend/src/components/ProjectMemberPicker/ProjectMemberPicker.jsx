@@ -5,7 +5,8 @@ import { taskFilterControlClass } from "../TaskWorkbookFrame/TaskWorkbookFrame";
  * Checkbox list of users with a search box, for picking project members.
  *
  * Props:
- *   options    [{ UserID, FullName, EmployeeCode, DepartmentName }]
+ *   options    [{ UserID, FullName, EmployeeCode, DepartmentName, IsActive?, IsSelf? }]
+ *              (IsActive false shows an "Inactive" tag, IsSelf a "(You)" tag)
  *   selected   array of UserIDs
  *   onChange(userIds)
  *   disabled
@@ -56,7 +57,13 @@ export default function ProjectMemberPicker({ options = [], selected = [], onCha
                 disabled={disabled}
                 className="size-4 accent-[#2c3e82]"
               />
-              <span className="font-semibold text-slate-900">{user.FullName}</span>
+              <span className="font-semibold text-slate-900">
+                {user.FullName}
+                {user.IsSelf && <span className="ml-1 font-normal text-slate-500">(You)</span>}
+              </span>
+              {user.IsActive === false && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">Inactive</span>
+              )}
               <span className="text-slate-500">
                 {[user.EmployeeCode, user.DepartmentName].filter(Boolean).join(" · ")}
               </span>

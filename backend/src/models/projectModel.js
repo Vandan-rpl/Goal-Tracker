@@ -1,5 +1,6 @@
 const { sql } = require("../config/db");
 const { TaskStatus } = require("../constants/taskConstants");
+const { goalAccessSql } = require("../utils/goalAccess");
 
 /**
  * ============================================================
@@ -238,38 +239,16 @@ const listUserProjects = async (db, userId) => {
 };
 
 /**
- * Active projects the employee is an active member of or created (Assign
- * Task's Project column), by name. A creator is usually not a member of
- * their own project, so membership alone would hide it.
+ * Active projects the employee is an active member of (Assign Task's
+ * Project column), by name. Creating a project does not make someone part
+ * of it; the creator is in it only if they picked themselves as a member.
  */
-const listAssignableProjects = async (db, userId) => {
-
-    const result = await db.request()
-        .input("UserID", sql.Int, userId)
-        .query(`
-            SELECT p.ProjectID, p.ProjectName
-            FROM dbo.Projects p
-            WHERE p.IsActive = 1
-              AND (
-                    p.CreatedBy = @UserID
-                    OR EXISTS (
-                        SELECT 1
-                        FROM dbo.ProjectMembers pm
-                        WHERE pm.ProjectID = p.ProjectID
-                          AND pm.UserID = @UserID
-                          AND pm.IsActive = 1
-                    )
-                  )
-            ORDER BY p.ProjectName;
-        `);
-
-    return result.recordset;
-};
+const listAssignableProjects = listUserProjects;
 
 /**
  * Number of active projects (CFO Reports' Total Projects card). With a
- * departmentId, only projects whose creator or an active member belongs
- * to that department.
+ * departmentId, only projects with an active member in that department
+ * (the creator counts only if they are a member).
  */
 const countActiveProjects = async (db, departmentId = null) => {
 
@@ -281,12 +260,6 @@ const countActiveProjects = async (db, departmentId = null) => {
             WHERE p.IsActive = 1
               AND (
                     @DepartmentID IS NULL
-                    OR EXISTS (
-                        SELECT 1
-                        FROM dbo.Users u
-                        WHERE u.UserID = p.CreatedBy
-                          AND u.DepartmentID = @DepartmentID
-                    )
                     OR EXISTS (
                         SELECT 1
                         FROM dbo.ProjectMembers pm
@@ -322,8 +295,8 @@ const isActiveMember = async (db, projectId, userId) => {
 };
 
 /**
- * True if the user is an active member of, or created, at least one active
- * project (Projects menu item).
+ * True if the user is an active member of at least one active project
+ * (Projects menu item). Creating a project does not count.
  */
 const hasActiveProjects = async (db, userId) => {
 
@@ -333,18 +306,45 @@ const hasActiveProjects = async (db, userId) => {
             SELECT TOP 1 1 AS Found
             FROM dbo.Projects p
             WHERE p.IsActive = 1
-              AND (
-                p.CreatedBy = @UserID
-                OR EXISTS (
-                    SELECT 1 FROM dbo.ProjectMembers pm
-                    WHERE pm.ProjectID = p.ProjectID
-                      AND pm.UserID = @UserID
-                      AND pm.IsActive = 1
-                )
+              AND EXISTS (
+                SELECT 1 FROM dbo.ProjectMembers pm
+                WHERE pm.ProjectID = p.ProjectID
+                  AND pm.UserID = @UserID
+                  AND pm.IsActive = 1
               );
         `);
 
     return result.recordset.length > 0;
+};
+
+/**
+ * Users who can be picked as project members: everyone with Task Tracker
+ * access (grade 303 and above), including the creator themselves; inactive
+ * users too when `includeInactive` (pre-go-live switch, read in
+ * projectService). Same shape as taskModel.getAssignableEmployees plus
+ * IsActive.
+ */
+const listMemberOptions = async (db, { includeInactive = false } = {}) => {
+
+    const result = await db.request()
+        .input("IncludeInactive", sql.Bit, includeInactive)
+        .query(`
+        SELECT
+            u.UserID,
+            u.EmployeeCode,
+            ${fullName("u")} AS FullName,
+            u.Designation,
+            d.DepartmentName,
+            u.IsActive
+        FROM dbo.Users u
+        LEFT JOIN dbo.Departments d
+            ON d.DepartmentID = u.DepartmentID
+        WHERE ${goalAccessSql("u")}
+          AND (u.IsActive = 1 OR @IncludeInactive = 1)
+        ORDER BY u.FirstName, u.LastName;
+    `);
+
+    return result.recordset;
 };
 
 /**
@@ -619,4 +619,5 @@ module.exports = {
     removeMember,
     getUsers,
     listReportees,
+    listMemberOptions,
 };

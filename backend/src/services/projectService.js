@@ -42,8 +42,10 @@ const {
  *
  * Who may do what ("runs" = canManageProject):
  *   Business Head: creates projects and runs the ones a Business Head
- *     created (rename, add / remove any active user as member, assign tasks
- *     to one member). Sees every project, Managers' too,
+ *     created (rename, add / remove any user as member - active or
+ *     inactive, themselves included - assign tasks to one member).
+ *     Creating a project does not make anyone a member; only the people
+ *     picked are. Sees every project, Managers' too,
  *     with every task, and adds remarks on any task.
  *   Project creator (anyone Admin put on dbo.ProjectCreators): creates
  *     projects and runs only their own; like the Business Head, any active
@@ -143,17 +145,26 @@ const getViewableProject = async (db, projectId, user) => {
 };
 
 /**
- * Members picked for a project: active users other than the creator
- * themselves. Throws 400.
+ * Pre-go-live switch. PROJECT_MEMBERS_ALLOW_INACTIVE=true in the backend
+ * .env lets project creators pick inactive users as members (projects are
+ * set up before those accounts go live). Set it to false (or remove it)
+ * after go-live: only active users can then be picked. Members already
+ * added stay. This is the only place the switch is read.
  */
-const checkMemberPicks = async (db, userIds, user) => {
-    const actorId = Number(user.userId);
-    if (userIds.includes(actorId)) {
-        throw validationError(["You cannot add yourself as a project member."]);
-    }
+const allowInactiveMembers = () =>
+    String(process.env.PROJECT_MEMBERS_ALLOW_INACTIVE || "").trim().toLowerCase() === "true";
 
+/**
+ * Members picked for a project: existing users (active only, unless the
+ * pre-go-live switch above is on), the creator included if they pick
+ * themselves. Only the people picked are members. Throws 400.
+ */
+const checkMemberPicks = async (db, userIds) => {
     const users = await projectModel.getUsers(db, userIds);
-    if (users.length !== userIds.length || users.some((u) => !u.IsActive)) {
+    if (users.length !== userIds.length) {
+        throw validationError(["Every selected member must be an existing user."]);
+    }
+    if (!allowInactiveMembers() && users.some((u) => !u.IsActive)) {
         throw validationError(["Every selected member must be an active user."]);
     }
 };
@@ -212,12 +223,16 @@ const getProjectDetails = async (projectIdParam, user) => {
 };
 
 /**
- * Users that can be added as members: every active user but themselves.
+ * Users that can be added as members: everyone with Task Tracker access,
+ * the creator included; inactive users too (flagged IsActive) only while
+ * PROJECT_MEMBERS_ALLOW_INACTIVE is on.
  */
 const getMemberOptions = async (user) => {
     assertCanCreate(user);
     const pool = await poolPromise;
-    return await taskModel.getAssignableEmployees(pool, user.userId);
+    const userId = Number(user.userId);
+    const options = await projectModel.listMemberOptions(pool, { includeInactive: allowInactiveMembers() });
+    return options.map((option) => ({ ...option, IsSelf: option.UserID === userId }));
 };
 
 /**
@@ -239,7 +254,7 @@ const createProject = async (body = {}, user) => {
             throw validationError(["A project with this name already exists."]);
         }
 
-        await checkMemberPicks(transaction, memberIds, user);
+        await checkMemberPicks(transaction, memberIds);
 
         const newProjectId = await projectModel.insertProject(transaction, { ...input, createdBy: creatorId });
 
@@ -291,7 +306,7 @@ const addMembers = async (projectIdParam, body = {}, user) => {
     const outcomes = await withTransaction(async (transaction) => {
         await getManagedProject(transaction, projectId, user, true);
 
-        await checkMemberPicks(transaction, userIds, user);
+        await checkMemberPicks(transaction, userIds);
 
         const counts = { added: 0, reactivated: 0, already: 0 };
         for (const userId of userIds) {

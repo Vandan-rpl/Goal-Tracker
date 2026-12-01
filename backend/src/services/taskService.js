@@ -296,7 +296,7 @@ const emitUnseenCount = async (userId) => {
  * What the Tasks menu shows: Team Tasks needs direct reports, All Tasks
  * Business Head / Admin, Assign Task the Business Head or a Reporting
  * Manager (canAssignTasks), Projects Business Head / Admin / Manager, or
- * anyone who is in (or created) an active project.
+ * anyone who is a member of an active project.
  */
 const getAccess = async (user) => {
     const pool = await poolPromise;
@@ -649,7 +649,7 @@ const getMyProjects = async (user) => {
 
 /**
  * Assign Task's Project column: active projects the employee is an active
- * member of or created (same list for the Business Head and a Reporting
+ * member of (same list for the Business Head and a Reporting
  * Manager; a Reporting Manager may only ask about their direct reports).
  */
 const getEmployeeProjects = async (userIdParam, user) => {
@@ -958,8 +958,7 @@ const assignTasks = async (body = {}, user) => {
             if (!selectedProject) {
                 throw validationError([`Row ${index + 1}: The selected project no longer exists.`]);
             }
-            if (selectedProject.CreatedBy !== employeeId
-                && !(await projectModel.isActiveMember(transaction, projectId, employeeId))) {
+            if (!(await projectModel.isActiveMember(transaction, projectId, employeeId))) {
                 throw validationError([`Row ${index + 1}: The employee is not a member of the selected project.`]);
             }
         }
