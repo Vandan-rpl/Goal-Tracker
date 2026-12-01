@@ -101,8 +101,8 @@ const sendReminder = async (pool, stage, goal) => {
   // if it can't be saved, skip the email rather than resend it every day.
   const { notified } = await notifyUser(pool, {
     userId: goal.UserID,
-    title: "Goal end date approaching",
-    message: `Your goal "${goal.GoalTitle}" ends in ${dayText} (${endDate}).`,
+    title: `Goal completion due in ${dayText}`,
+    message: `Completion of your goal "${goal.GoalTitle}" is due in ${dayText} (due date: ${endDate}).`,
     type: stage.notificationType,
     referenceId: goal.GoalID,
     referenceType: "Goal",

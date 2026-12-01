@@ -42,7 +42,7 @@ const IDEA_MAIL_EVENTS = Object.freeze({
         purpose: "Approval required",
         actionRequired: true,
         message: (idea) =>
-            `${idea.SubmitterName} has submitted an idea and selected you as the reporting manager.`,
+            `${idea.SubmitterName} has submitted an idea and selected you as the reporting manager. Kindly approve or reject it.`,
         details: () => [],
     },
     [IdeaMailEvent.MANAGER_APPROVED]: {
@@ -50,7 +50,7 @@ const IDEA_MAIL_EVENTS = Object.freeze({
         purpose: "Approval required",
         actionRequired: true,
         message: (idea) =>
-            `${idea.LeadName} (reporting manager) has approved this idea and selected you as the final approver.`,
+            `${idea.LeadName} (reporting manager) has approved this idea and selected you as the final approver. Kindly approve or reject it.`,
         details: (idea, context) => [
             ["Timeline", idea.TimelineDays ? pluralDays(idea.TimelineDays) : ""],
             ["Reporting manager's remark", context.remark],

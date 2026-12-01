@@ -166,12 +166,12 @@ const GOAL_MAIL_EVENTS = Object.freeze({
     purpose: "Reminder",
     actionRequired: false,
     subjectTitle: (context) =>
-      `${windowText(context).name} ${context.stage === "closing" ? `closes on ${context.endDate}` : `opens on ${context.startDate}`}`,
+      `${windowText(context).name} ${context.stage === "closing" ? `will close on ${context.endDate}` : `will open on ${context.startDate}`}`,
     message: (goal, context) =>
       context.stage === "closing"
-        ? `The ${windowText(context).name} closes in 2 days, on ${context.endDate}. ` +
+        ? `The ${windowText(context).name} will close in 2 days, on ${context.endDate}. ` +
           `Please ${windowText(context).action} in ${PORTAL_NAME} before it closes.`
-        : `The ${windowText(context).name} opens tomorrow, ${context.startDate}, and stays open until ${context.endDate}. ` +
+        : `The ${windowText(context).name} will open tomorrow, ${context.startDate}, and will remain open until ${context.endDate}. ` +
           `Please ${windowText(context).action} in ${PORTAL_NAME} during this window.`,
     details: (goal, context) => [
       ["Window", `${context.startDate} to ${context.endDate}`],
@@ -183,12 +183,13 @@ const GOAL_MAIL_EVENTS = Object.freeze({
     linkText: (context) => windowText(context).linkText,
   },
   [GoalMailEvent.DUE_REMINDER]: {
-    purpose: "Goal end date approaching",
+    purpose: (context) =>
+      `Goal completion due in ${context.daysLeft} day${context.daysLeft === 1 ? "" : "s"}`,
     actionRequired: false,
     message: (goal, context) =>
-      `This is a reminder that your goal ends in ${context.daysLeft} day${context.daysLeft === 1 ? "" : "s"}. ` +
-      `Please make sure it is completed and updated in ${PORTAL_NAME} before the end date.`,
-    details: (goal, context) => [["End date", context.endDate]],
+      `This is a reminder that your goal completion is due in ${context.daysLeft} day${context.daysLeft === 1 ? "" : "s"}. ` +
+      `Please make sure it is completed and updated in ${PORTAL_NAME} on or before the due date.`,
+    details: (goal, context) => [["Due date", context.endDate]],
   },
 });
 
@@ -227,10 +228,13 @@ const formatQuarter = (label) => {
   return `${FULL_MONTHS[(startMonth + 1) % 12]} Quarter F.Y. ${fiscalYear}`;
 };
 
-const buildSubject = (definition, goal, context) =>
-  definition.needsGoal === false
-    ? `${definition.purpose}: ${definition.subjectTitle(context)}`
-    : `${definition.purpose}: ${goal.GoalTitle}`;
+const buildSubject = (definition, goal, context) => {
+  const purpose =
+    typeof definition.purpose === "function" ? definition.purpose(context) : definition.purpose;
+  return definition.needsGoal === false
+    ? `${purpose}: ${definition.subjectTitle(context)}`
+    : `${purpose}: ${goal.GoalTitle}`;
+};
 
 /**
  * Simple HTML body in the same style as the idea and task emails (greeting,

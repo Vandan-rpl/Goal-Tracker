@@ -156,14 +156,14 @@ const getRecipients = async (pool, reminder, notificationType, referenceId) => {
 const sendReminder = async (pool, reminder, userId, notificationType, referenceId, context) => {
   const title = WINDOW_TITLES[reminder.window.key];
   const message = reminder.stage === GoalWindowReminderStage.CLOSING
-    ? `${title} closes in 2 days, on ${context.endDate}.`
-    : `${title} opens tomorrow, ${context.startDate}, until ${context.endDate}.`;
+    ? `${title} will close in 2 days, on ${context.endDate}.`
+    : `${title} will open tomorrow, ${context.startDate}, and will remain open until ${context.endDate}.`;
 
   // The notification row is the "already sent" record, so it goes first;
   // if it can't be saved, skip the email rather than resend it every day.
   const { notified } = await notifyUser(pool, {
     userId,
-    title: reminder.stage === GoalWindowReminderStage.CLOSING ? `${title} closing soon` : `${title} opens tomorrow`,
+    title: reminder.stage === GoalWindowReminderStage.CLOSING ? `${title} closing soon` : `${title} will open tomorrow`,
     message,
     type: notificationType,
     referenceId,

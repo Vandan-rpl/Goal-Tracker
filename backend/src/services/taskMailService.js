@@ -101,7 +101,7 @@ const TASK_MAIL_EVENTS = Object.freeze({
         subject: (task, context) => `Reminder: your task is due in ${dayText(context.daysLeft)}${projectSuffix(task)}`,
         message: (task, context) =>
             `This is a reminder that your task is due in ${dayText(context.daysLeft)}. ` +
-            "Please complete it and update its Status in My Tasks before the due date.",
+            "Please complete it and update its Status in My Tasks on or before the due date.",
         details: (task) => [
             ["Project", task.ProjectName],
             ["Task Name", task.TaskName],

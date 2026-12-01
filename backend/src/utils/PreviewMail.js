@@ -218,8 +218,8 @@ const GOAL_MAILS = [
     },
     {
         event: GoalMailEvent.DUE_REMINDER,
-        title: "Goal end date reminder",
-        when: "Daily job, 9:00 AM: 5 days and 2 days before a running goal's end date.",
+        title: "Goal due date reminder",
+        when: "Daily job, 9:00 AM: 5 days and 2 days before a running goal's due date.",
         to: "The goal owner",
         status: STATUS.JOB,
     },
