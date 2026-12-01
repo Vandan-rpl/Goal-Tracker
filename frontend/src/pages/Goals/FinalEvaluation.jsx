@@ -8,6 +8,7 @@ import {
   EVALUATION_COLUMNS,
   YEAR_SCORE_FORMULA,
   formatScorePercent,
+  getLateCompletionRuleNote,
   toSummaryQuarters,
 } from '../../utils/yearlyPerformance';
 import { getGoalStatusLabelOf } from "../../utils/goalStatus";
@@ -180,6 +181,9 @@ const FinalEvaluation = () => {
 
   // Quarter rows with the four Final Evaluation categories and Quarter Score.
   const summaryQuarters = toSummaryQuarters(evaluation?.YearlyPerformance);
+  const lateCompletionNote = getLateCompletionRuleNote(
+    evaluation?.YearlyPerformance?.LateCompletionRule,
+  );
 
   if (loading) {
     return (
@@ -285,6 +289,9 @@ const FinalEvaluation = () => {
                 </td>
               </tr>
             </QuarterSummaryTable>
+            {lateCompletionNote && (
+              <p className="mt-3 text-xs text-gray-400">{lateCompletionNote}</p>
+            )}
           </div>
         </section>
 

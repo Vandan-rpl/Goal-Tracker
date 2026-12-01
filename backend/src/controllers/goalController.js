@@ -25,6 +25,11 @@ const {
   getOpenGoalEntryQuarters,
 } = require("../utils/fiscalQuarter");
 const { canAccessEvaluation } = require("./evaluationController");
+const {
+  daysLateSql,
+  fullCreditSql,
+  lateAdjustedCreditSql,
+} = require("../constants/lateCompletion");
 
 // Window Date (built from local Y/M/D) -> 'DD/MM/YYYY' for messages shown to
 // the user, independent of the server's locale.
@@ -882,6 +887,9 @@ const getQuarterGoalDetails = async (req, res) => {
                  g.QuarterEndDate,
                  ${completionMarkedDate("g")} AS CompletionMarkedDate,
                  progress.CompletedSubGoalCount, progress.TotalSubGoalCount,
+                 ${daysLateSql("g")} AS DaysLate,
+                 ${fullCreditSql("g")} AS FullCredit,
+                 ${lateAdjustedCreditSql("g")} AS LateAdjustedCredit,
                  CASE WHEN ${isCompletedWithin("g", "@QStart", "@QEnd")}
                       THEN ${evaluationCategory("g", "@QStart")}
                       WHEN g.Quarter = @Quarter AND ${isOverdueGoal("g", "@Today")}
@@ -966,17 +974,23 @@ const getQuarterGoalDetails = async (req, res) => {
           .filter((row) => row.IsCompletedInQuarter !== 1)
           .map((row) => ({ ...toGoal(row), pending: true }));
 
+      // Completed goals carry their late-completion figures (credit is the
+      // goal % after the deduction in constants/lateCompletion.js; sent
+      // unrounded, rounded for display on the page).
+      const toCompletedGoal = (row) => ({
+        ...toGoal(row),
+        daysLate: Number(row.DaysLate || 0),
+        fullCredit: Number(row.FullCredit || 0),
+        credit: Number(row.LateAdjustedCredit || 0),
+      });
       const categoryOf = (category, total) => {
         const rows = rowsIn(category);
         return {
           goals: [
-            ...rows.map(toGoal),
+            ...rows.map(toCompletedGoal),
             ...(total === undefined ? [] : pendingCarriedIn(category)),
           ],
-          weightage: sumBy(
-            rows,
-            (row) => row.AchievedWeightage ?? row.Weightage,
-          ),
+          weightage: sumBy(rows, (row) => row.LateAdjustedCredit),
           ...(total === undefined ? {} : { total: roundPercent(total) }),
         };
       };

@@ -13,6 +13,10 @@ const {
     evaluationCategory,
     isOverdueGoal
 } = require('../constants/goalQuarterRules');
+const {
+    lateAdjustedCreditSql,
+    LATE_COMPLETION_RULE
+} = require('../constants/lateCompletion');
 
 const getFiscalYearEndYear = (date = new Date()) => {
     const fiscalQuarter = getFiscalQuarter(date).label;
@@ -198,6 +202,10 @@ const getGoalsWithRatings = async (pool, userId) => {
 // quarters counts in each of them.
 // Quarter Score = (sum of the four) / (Allocated + Brought Forward Allocated
 // + Overdue Allocated), uncapped.
+// Late completion: each completed goal adds its goal % reduced by the
+// late-completion multiplier (constants/lateCompletion.js), in every
+// category. Allocated values stay at the full goal %. Sums and scores use
+// unrounded values; only the returned display figures are rounded.
 const getYearlyPerformance = async (pool, userId, fiscalYear) => {
     const fiscalQuarters = [1, 2, 3, 4].map((quarterNumber) =>
         getFiscalQuarterBoundsFromLabel(`Q${quarterNumber}-${fiscalYear}`),
@@ -250,7 +258,8 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
             FROM dbo.Goals g
             CROSS APPLY (
                 SELECT ${evaluationCategory('g', 'q.StartDate')} AS Category,
-                       COALESCE(g.AchievedWeightage, g.Weightage, 0) AS Weightage
+                       -- Goal % reduced for late completion (constants/lateCompletion.js).
+                       ${lateAdjustedCreditSql('g')} AS Weightage
             ) c
             WHERE g.UserID = @UserID
               AND ${isCompletedWithin('g', 'q.StartDate', 'q.EndDate')}
@@ -287,6 +296,7 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
     const showFutureQuarters = process.env.EVALUATION_SHOW_FUTURE_QUARTERS === 'true';
     const round2 = (value) => Math.round(Number(value || 0) * 100) / 100;
 
+    const rawCategoryTotals = [];
     const quarters = quarterSummaryResult.recordset.map((row) => {
         // Brought Forward / Overdue Allocated are used only for the Quarter
         // Score; they are not sent to the client.
@@ -297,6 +307,7 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
             Number(row.CategoryBroughtForward || 0) +
             Number(row.CategoryBroughtForwardOverdue || 0) +
             Number(row.CategoryOverdueAchieved || 0);
+        rawCategoryTotals.push(categoryTotal);
         const quarterScore = calculateQuarterScore(
             Number(row.SummaryAllocated || 0) +
                 Number(BroughtForwardAllocated || 0) +
@@ -322,8 +333,9 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
     return {
         FiscalYear: fiscalYear,
         Quarters: quarters,
-        YearScorePercentage: calculateYearScore(quarters),
-        ToDateLabel: getToDateLabel(quarters)
+        YearScorePercentage: calculateYearScore(rawCategoryTotals),
+        ToDateLabel: getToDateLabel(quarters),
+        LateCompletionRule: LATE_COMPLETION_RULE
     };
 };
 
@@ -342,10 +354,11 @@ const calculateQuarterScore = (denominator, categoryTotal) => {
 // Overdue Achieved, totalled across Q1-Q4 of the fiscal year) / 400 x 100.
 // Always divided by 400, however many quarters have goals or have started.
 // Not an average of quarter scores. Not capped. Rounded to 2 decimal places.
+// Takes each quarter's unrounded category total.
 const YEAR_SCORE_DENOMINATOR = 400;
-const calculateYearScore = (quarters) => {
-    const achieved = quarters.reduce(
-        (sum, quarter) => sum + Number(quarter.CategoryTotal || 0),
+const calculateYearScore = (categoryTotals) => {
+    const achieved = categoryTotals.reduce(
+        (sum, total) => sum + Number(total || 0),
         0,
     );
     return Math.round((achieved / YEAR_SCORE_DENOMINATOR) * 100 * 100) / 100;

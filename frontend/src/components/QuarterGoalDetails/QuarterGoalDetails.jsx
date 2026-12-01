@@ -19,6 +19,17 @@ function formatPercent(value) {
   return `${Number(Number(value || 0).toFixed(2))}%`;
 }
 
+// Final Evaluation only: completed goals carry daysLate / fullCredit / credit
+// (goal % after the late-completion deduction). Null when on time.
+function getLateCompletionNote(goal) {
+  if (!(goal.daysLate > 0)) return null;
+  const deduction = Number(goal.fullCredit || 0) - Number(goal.credit || 0);
+  const days = goal.daysLate === 1 ? "1 day" : `${goal.daysLate} days`;
+  return `Completed ${days} late · ${formatPercent(goal.fullCredit)} → ${formatPercent(
+    goal.credit,
+  )} (−${formatPercent(deduction)})`;
+}
+
 // One short line: the first rule that applies.
 function getGoalNote(goal, section) {
   if (section === "category") {
@@ -81,7 +92,14 @@ function GoalSection({ title, goals, section, footer, emptyMessage, onOpenGoal }
                 >
                   <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{goal.goalNumber ?? "–"}</td>
                   <td className="px-3 py-2 font-medium text-gray-800">{goal.title}</td>
-                  <td className="px-3 py-2 text-gray-600 whitespace-nowrap">{formatPercent(goal.weightage)}</td>
+                  <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
+                    {formatPercent(goal.weightage)}
+                    {section === "category" && !goal.pending && getLateCompletionNote(goal) && (
+                      <div className="mt-0.5 text-[11px] text-gray-400">
+                        {getLateCompletionNote(goal)}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
                     {goal.endDate ? formatDateForDisplay(goal.endDate) : "–"}
                   </td>

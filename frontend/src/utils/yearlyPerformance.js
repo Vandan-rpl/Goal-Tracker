@@ -34,6 +34,20 @@ export const QUARTER_SCORE_TITLE = `Quarter Score = ${QUARTER_SCORE_FORMULA} for
 export const YEAR_SCORE_FORMULA =
   "((Achieved + Brought Forward Achieved + Brought Forward Overdue Achieved + Overdue Achieved, totalled across Q1–Q4) ÷ 400) × 100";
 
+// Final Evaluation note explaining the late-completion deduction. The rule
+// (rate and floor) comes from the server, where it is defined once.
+export const getLateCompletionRuleNote = (rule) => {
+  const rate = Number(rule?.deductionPercentPerDay);
+  if (!(rate > 0)) return null;
+  const floor = Number(rule.minMultiplierPercent || 0);
+  const daysToFloor = Math.ceil((100 - floor) / rate);
+  const limit =
+    floor > 0
+      ? `A goal completed ${daysToFloor} or more days late earns ${formatWeightPercent(floor)} of its weightage.`
+      : `A goal completed ${daysToFloor} or more days late earns 0.`;
+  return `Late completion: ${Number(rate.toFixed(3))}% of the goal's weightage is deducted for each day after its end date. ${limit}`;
+};
+
 // Kept for existing imports (Team Reports column titles).
 export const QUARTER_COMPLETION_TITLE = QUARTER_SCORE_TITLE;
 
