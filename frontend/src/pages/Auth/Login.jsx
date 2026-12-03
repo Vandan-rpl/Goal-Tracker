@@ -101,7 +101,7 @@ const Login = () => {
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Email Input */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+            <label htmlFor="username" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
               Email Address
             </label>
             <div className="relative">
@@ -110,8 +110,10 @@ const Login = () => {
               </div>
               <input
                 type="email"
+                id="username"
+                name="username"
                 required
-                autoComplete="email"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full pl-10 pr-4 py-2.5 bg-slate-50/50 border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition duration-200 text-sm"
@@ -123,7 +125,7 @@ const Login = () => {
           {/* Password Input */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
+              <label htmlFor="password" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
                 Password
               </label>
               <Link 
@@ -138,8 +140,11 @@ const Login = () => {
                 <Lock className="w-5 h-5" />
               </div>
               <input 
-                type={showPassword ? 'text' : 'password'} 
+                type={showPassword ? 'text' : 'password'}
+                id="password"
+                name="password"
                 required
+                autoComplete="current-password"
                 value={password} 
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full pl-10 pr-11 py-2.5 bg-slate-50/50 border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition duration-200 text-sm"
