@@ -18,6 +18,7 @@ import {
   TASK_NAME_MAX,
   TASK_PRIORITIES,
   TASK_REMARKS_MAX,
+  TASK_STATUS,
   TASK_STATUSES,
   CFO_REMARKS_LABEL,
   MANAGER_REMARKS_LABEL,
@@ -181,8 +182,8 @@ export default function TaskSheet({
     ? [BASE_COLUMNS[0], "Project", ...BASE_COLUMNS.slice(1)]
     : BASE_COLUMNS;
   const columns = [...baseColumns, ...(project ? projectColumns(showResponsible) : []), ...endColumns(Boolean(project), showCfoRemarks)];
-  const [extraRows, setExtraRows] = useState({}); // employeeId -> [rowKey] added with "+ Add row"
-  const [baseRowSeed, setBaseRowSeed] = useState({}); // employeeId -> n, to renew used blank rows
+  // employeeId -> [rowKey] of the blank rows; unset = the default blankRows.
+  const [newRowKeys, setNewRowKeys] = useState({});
   const [rowErrors, setRowErrors] = useState({});
   const [savingKey, setSavingKey] = useState(null);
   const [deleting, setDeleting] = useState(null); // task, or { group }
@@ -227,13 +228,26 @@ export default function TaskSheet({
       return next;
     });
 
-  // The fixed blank rows of an employee (keys renew after each add so the
-  // submitted row clears), plus rows added with "+ Add row".
-  const newRowKeysFor = (employeeId) => {
-    const seed = baseRowSeed[employeeId] || 0;
-    const base = Array.from({ length: blankRows }, (_, i) => `new-${employeeId}-base-${seed}-${i}`);
-    return [...base, ...(extraRows[employeeId] || [])];
-  };
+  // An employee's blank rows: blankRows to start, plus rows added with
+  // "+ Add row". Each row keeps its own key, so submitting one row never
+  // touches what is typed in the others.
+  const newRowKeysFor = (employeeId) =>
+    newRowKeys[employeeId] || Array.from({ length: blankRows }, (_, i) => `new-${employeeId}-base-${i}`);
+
+  const addNewRow = (employeeId) =>
+    setNewRowKeys((current) => ({
+      ...current,
+      [employeeId]: [...(current[employeeId] || newRowKeysFor(employeeId)), nextNewRowKey(employeeId)],
+    }));
+
+  // After a blank row is submitted: drop it, keeping at least blankRows
+  // blank rows (a fresh one is added at the end if needed).
+  const retireNewRow = (employeeId, key) =>
+    setNewRowKeys((current) => {
+      const remaining = (current[employeeId] || newRowKeysFor(employeeId)).filter((rowKey) => rowKey !== key);
+      if (remaining.length < blankRows) remaining.push(nextNewRowKey(employeeId));
+      return { ...current, [employeeId]: remaining };
+    });
 
   // Which cells of a row can be edited.
   const editableCells = (task) => {
@@ -331,14 +345,7 @@ export default function TaskSheet({
       }
 
       clearRow(key);
-      if ((extraRows[employee.UserID] || []).includes(key)) {
-        setExtraRows((current) => ({
-          ...current,
-          [employee.UserID]: current[employee.UserID].filter((rowKey) => rowKey !== key),
-        }));
-      } else {
-        setBaseRowSeed((current) => ({ ...current, [employee.UserID]: (current[employee.UserID] || 0) + 1 }));
-      }
+      retireNewRow(employee.UserID, key);
       await onSaved?.(employee.UserID);
     } catch (err) {
       setRowError(key, apiErrorText(err, isAssignMode ? "Failed to assign the task." : "Failed to add the task."));
@@ -676,7 +683,10 @@ export default function TaskSheet({
                   aria-label="Status"
                   className={`${cellInputClass} cursor-pointer`}
                 >
-                  {TASK_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {/* A task can be marked Completed only after it has been submitted. */}
+                  {TASK_STATUSES.filter((s) => !isNewRow || s !== TASK_STATUS.COMPLETED).map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
                 </select>
               ) : (
                 <span className={`${readOnlyClass} ${isNewRow ? "text-slate-400" : ""}`}>
@@ -966,11 +976,7 @@ export default function TaskSheet({
             const openCount = tasks.filter((t) => t.Status !== "Completed").length;
             const overdueCount = tasks.filter((t) => t.IsOverdue).length;
             const items = toSheetItems(tasks, collapseGroups);
-            const addRow = () =>
-              setExtraRows((current) => ({
-                ...current,
-                [employee.UserID]: [...(current[employee.UserID] || []), nextNewRowKey(employee.UserID)],
-              }));
+            const addRow = () => addNewRow(employee.UserID);
 
             return (
               <React.Fragment key={employee.UserID}>
