@@ -69,6 +69,18 @@ export const getGoalCreationWindow = (date = new Date()) => {
     };
   }
 
+  // One-time go-live extension: Dec 2026 Add Goal window runs 1-12 Dec
+  // instead of 1-7 Dec (same as the backend).
+  const goLiveExtensionStart = new Date(2026, 11, 1);
+  const goLiveExtensionEnd = new Date(2026, 11, 12);
+  if (today >= goLiveExtensionStart && today <= goLiveExtensionEnd) {
+    return {
+      startDate: goLiveExtensionStart,
+      endDate: goLiveExtensionEnd,
+      isOpen: true,
+    };
+  }
+
   return getQuarterLastMonthWindow(1, 7, date);
 };
 
