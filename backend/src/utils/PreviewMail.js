@@ -207,6 +207,24 @@ const WINDOW_VARIANTS = [
     [`${name} – closes in 2 days`, { window, stage: "closing", startDate, endDate, targetQuarter: "Q4-2027" }],
 ]);
 
+// TEMPORARY (Dec 2026 one-time extension) – remove after this quarter.
+// Uses the real window dates and notes from utils/fiscalQuarter.js.
+{
+    const { getManagerHodApprovalWindow, getCfoApprovalWindow } = require("./fiscalQuarter");
+    const dec2026 = new Date(2026, 11, 7);
+    const hodNote = getManagerHodApprovalWindow(dec2026).note;
+    const cfoNote = getCfoApprovalWindow(dec2026).note;
+    const hod = { window: GoalWindow.MANAGER_HOD_APPROVAL, startDate: "13 Dec 2026", endDate: "20 Dec 2026", targetQuarter: "Q4-2027", windowNote: hodNote };
+    const cfo = { window: GoalWindow.CFO_APPROVAL, startDate: "21 Dec 2026", endDate: "31 Dec 2026", targetQuarter: "Q4-2027", windowNote: cfoNote };
+    WINDOW_VARIANTS.push(
+        ["TEMP Dec 2026 – Manager/HOD rescheduled (resend script)", { ...hod, stage: "revised" }],
+        ["TEMP Dec 2026 – Manager/HOD opens tomorrow (12 Dec)", { ...hod, stage: "opening" }],
+        ["TEMP Dec 2026 – Manager/HOD closes in 2 days (18 Dec)", { ...hod, stage: "closing" }],
+        ["TEMP Dec 2026 – CFO opens tomorrow (20 Dec)", { ...cfo, stage: "opening" }],
+        ["TEMP Dec 2026 – CFO closes in 2 days (29 Dec)", { ...cfo, stage: "closing" }],
+    );
+}
+
 const GOAL_MAILS = [
     {
         event: GoalMailEvent.WINDOW_REMINDER,

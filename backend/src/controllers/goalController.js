@@ -3331,8 +3331,8 @@ const changeGoalStatus = async (req, res) => {
         return res.status(403).json({
           success: false,
           message: isFinalApproval
-            ? `CFO approval is available only from day 16 to the end of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.`
-            : `Manager/HOD approval is available only on days 8-15 of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.`,
+            ? `CFO approval is available only from day 16 to the end of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.${approvalWindow.note ? ` ${approvalWindow.note}` : ""}`
+            : `Manager/HOD approval is available only on days 8-15 of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.${approvalWindow.note ? ` ${approvalWindow.note}` : ""}`,
         });
       }
     }

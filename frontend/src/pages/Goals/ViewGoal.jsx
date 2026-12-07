@@ -449,6 +449,7 @@ const ViewGoal = () => {
                 : "Manager/HOD approval and goal editing are available only on days 8-15 of the last month of each quarter. This quarter's window is "}
             {formatDisplayDate(approvalWindow.startDate)} through{" "}
             {formatDisplayDate(approvalWindow.endDate)}.
+            {approvalWindow.note && <span className="block mt-1">{approvalWindow.note}</span>}
           </div>
         )}
 

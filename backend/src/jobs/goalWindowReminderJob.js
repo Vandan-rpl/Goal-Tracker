@@ -155,15 +155,21 @@ const getRecipients = async (pool, reminder, notificationType, referenceId) => {
 
 const sendReminder = async (pool, reminder, userId, notificationType, referenceId, context) => {
   const title = WINDOW_TITLES[reminder.window.key];
-  const message = reminder.stage === GoalWindowReminderStage.CLOSING
-    ? `${title} will close in 2 days, on ${context.endDate}.`
-    : `${title} will open tomorrow, ${context.startDate}, and will remain open until ${context.endDate}.`;
+  const baseMessage = {
+    [GoalWindowReminderStage.CLOSING.key]: `${title} will close in 2 days, on ${context.endDate}.`,
+    [GoalWindowReminderStage.REVISED.key]: `${title} has been rescheduled: it will open on ${context.startDate} and remain open until ${context.endDate}.`,
+  }[reminder.stage.key] || `${title} will open tomorrow, ${context.startDate}, and will remain open until ${context.endDate}.`;
+  const message = context.windowNote ? `${baseMessage} ${context.windowNote}` : baseMessage;
+  const notificationTitle = {
+    [GoalWindowReminderStage.CLOSING.key]: `${title} closing soon`,
+    [GoalWindowReminderStage.REVISED.key]: `${title} dates revised`,
+  }[reminder.stage.key] || `${title} will open tomorrow`;
 
   // The notification row is the "already sent" record, so it goes first;
   // if it can't be saved, skip the email rather than resend it every day.
   const { notified } = await notifyUser(pool, {
     userId,
-    title: reminder.stage === GoalWindowReminderStage.CLOSING ? `${title} closing soon` : `${title} will open tomorrow`,
+    title: notificationTitle,
     message,
     type: notificationType,
     referenceId,
@@ -177,6 +183,60 @@ const sendReminder = async (pool, reminder, userId, notificationType, referenceI
 
   const { sent } = await sendGoalMail(GoalMailEvent.WINDOW_REMINDER, { recipientId: userId, ...context });
   return sent;
+};
+
+/**
+ * Sends one reminder (window + stage + dates) to everyone due it who hasn't
+ * had it yet. Adds to `summary`'s counts.
+ */
+const sendReminderBatch = async (pool, reminder, summary, extraContext = {}) => {
+  const notificationType = `GOAL_WINDOW_${reminder.window.typeName}_${reminder.stage.key.toUpperCase()}`;
+  const referenceId = dateNumber(reminder.startDate);
+  const context = {
+    window: reminder.window.key,
+    stage: reminder.stage.key,
+    startDate: formatDate(reminder.startDate),
+    endDate: formatDate(reminder.endDate),
+    // One-time extension note from the window function, if any.
+    windowNote: reminder.note || null,
+    // Goals added / approved in a window are for the next quarter.
+    targetQuarter: getNextFiscalQuarter(getFiscalQuarter(reminder.startDate).quarterEndDate).label,
+    ...extraContext,
+  };
+
+  const userIds = await getRecipients(pool, reminder, notificationType, referenceId);
+  logger.info(`[GOAL WINDOW REMINDER] ${notificationType} (${context.startDate} - ${context.endDate}): ${userIds.length} recipient(s).`);
+
+  // One at a time so a large batch doesn't flood the mail server.
+  for (const userId of userIds) {
+    try {
+      summary.reminders += 1;
+      if (await sendReminder(pool, reminder, userId, notificationType, referenceId, context)) {
+        summary.emailsSent += 1;
+      }
+    } catch (error) {
+      logger.error(`[GOAL WINDOW REMINDER FAILED] user=${userId} ${notificationType}: ${error?.message || error}`);
+    }
+  }
+};
+
+/**
+ * Sends a "dates revised" reminder for one window (GoalWindow key), with the
+ * window's dates as of `now`. Once per window start date per user (type
+ * GOAL_WINDOW_<WINDOW>_REVISED), so a second run doesn't resend. The usual
+ * opening/closing reminders still go out on their days.
+ */
+const sendRevisedWindowReminder = async (windowKey, { now = new Date() } = {}) => {
+  const window = WINDOWS.find((entry) => entry.key === windowKey);
+  if (!window) throw new Error(`Unknown goal window "${windowKey}".`);
+
+  const dates = window.getWindow(startOfDay(now));
+  const reminder = { window, stage: GoalWindowReminderStage.REVISED, ...dates };
+  const summary = { reminders: 0, emailsSent: 0 };
+  const pool = await poolPromise;
+  await sendReminderBatch(pool, reminder, summary);
+  logger.info(`[GOAL WINDOW REMINDER] Revised reminder finished: ${summary.reminders} reminder(s), ${summary.emailsSent} email(s) sent.`);
+  return summary;
 };
 
 /**
@@ -202,31 +262,7 @@ const runGoalWindowReminders = async (now = new Date()) => {
     const pool = await poolPromise;
 
     for (const reminder of due) {
-      const notificationType = `GOAL_WINDOW_${reminder.window.typeName}_${reminder.stage.key.toUpperCase()}`;
-      const referenceId = dateNumber(reminder.startDate);
-      const context = {
-        window: reminder.window.key,
-        stage: reminder.stage.key,
-        startDate: formatDate(reminder.startDate),
-        endDate: formatDate(reminder.endDate),
-        // Goals added / approved in a window are for the next quarter.
-        targetQuarter: getNextFiscalQuarter(getFiscalQuarter(reminder.startDate).quarterEndDate).label,
-      };
-
-      const userIds = await getRecipients(pool, reminder, notificationType, referenceId);
-      logger.info(`[GOAL WINDOW REMINDER] ${notificationType} (${context.startDate} - ${context.endDate}): ${userIds.length} recipient(s).`);
-
-      // One at a time so a large batch doesn't flood the mail server.
-      for (const userId of userIds) {
-        try {
-          summary.reminders += 1;
-          if (await sendReminder(pool, reminder, userId, notificationType, referenceId, context)) {
-            summary.emailsSent += 1;
-          }
-        } catch (error) {
-          logger.error(`[GOAL WINDOW REMINDER FAILED] user=${userId} ${notificationType}: ${error?.message || error}`);
-        }
-      }
+      await sendReminderBatch(pool, reminder, summary);
     }
 
     logger.info(`[GOAL WINDOW REMINDER] Run finished: ${summary.reminders} reminder(s), ${summary.emailsSent} email(s) sent.`);
@@ -266,5 +302,6 @@ const startGoalWindowReminderJob = () => {
 module.exports = {
   getDueReminders,
   runGoalWindowReminders,
+  sendRevisedWindowReminder,
   startGoalWindowReminderJob,
 };

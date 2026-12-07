@@ -159,27 +159,40 @@ const GOAL_MAIL_EVENTS = Object.freeze({
     ],
   },
   // Sent by jobs/goalWindowReminderJob.js the day before a goal window opens
-  // and 2 days before it closes. context: { window, stage ("opening" |
-  // "closing"), startDate, endDate (display text), targetQuarter }.
+  // and 2 days before it closes; "revised" is sent by hand when a window's
+  // dates change. context: { window, stage ("opening" | "closing" |
+  // "revised"), startDate, endDate (display text), targetQuarter,
+  // windowNote? }.
   [GoalMailEvent.WINDOW_REMINDER]: {
     needsGoal: false,
     purpose: "Reminder",
     actionRequired: false,
-    subjectTitle: (context) =>
-      `${windowText(context).name} ${context.stage === "closing" ? `will close on ${context.endDate}` : `will open on ${context.startDate}`}`,
-    message: (goal, context) =>
-      context.stage === "closing"
+    subjectTitle: (context) => {
+      if (context.stage === "revised") {
+        return `${windowText(context).name} rescheduled to ${context.startDate} - ${context.endDate}`;
+      }
+      return `${windowText(context).name} ${context.stage === "closing" ? `will close on ${context.endDate}` : `will open on ${context.startDate}`}`;
+    },
+    message: (goal, context) => {
+      if (context.stage === "revised") {
+        return `The ${windowText(context).name} has been rescheduled for this quarter only, from ${context.startDate} to ${context.endDate}. ` +
+          `Please ${windowText(context).action} in ${PORTAL_NAME} during the revised window.`;
+      }
+      return context.stage === "closing"
         ? `The ${windowText(context).name} will close in 2 days, on ${context.endDate}. ` +
           `Please ${windowText(context).action} in ${PORTAL_NAME} before it closes.`
         : `The ${windowText(context).name} will open tomorrow, ${context.startDate}, and will remain open until ${context.endDate}. ` +
-          `Please ${windowText(context).action} in ${PORTAL_NAME} during this window.`,
+          `Please ${windowText(context).action} in ${PORTAL_NAME} during this window.`;
+    },
     details: (goal, context) => [
       ["Window", `${context.startDate} to ${context.endDate}`],
       ["Goals for", context.targetQuarter ? formatQuarter(context.targetQuarter) : ""],
     ],
     note: (context) =>
+      context.windowNote ||
       `${PORTAL_NAME} allows this only from ${context.startDate} to ${context.endDate}.`,
-    link: (context) => windowText(context).link,
+    // The "rescheduled" mail is information only: no button.
+    link: (context) => (context.stage === "revised" ? null : windowText(context).link),
     linkText: (context) => windowText(context).linkText,
   },
   [GoalMailEvent.DUE_REMINDER]: {
@@ -275,10 +288,14 @@ const buildHtml = (definition, goal, context, recipient, testRecipient) => {
     ? `<p style="padding: 10px 12px; background-color: #fde8e8; border: 1px dashed #d33;">TEST MODE: this email would have been sent to ${escapeHtml(testRecipient.name)} &lt;${escapeHtml(testRecipient.email)}&gt;.</p>`
     : "";
 
-  const link = goal ? appLink(`/goals/view/${goal.GoalID}`) : appLink(definition.link(context));
+  // A goal-less mail whose link() returns null gets no button.
+  const linkPath = goal ? `/goals/view/${goal.GoalID}` : definition.link(context);
   const linkText =
     (typeof definition.linkText === "function" ? definition.linkText(context) : definition.linkText) ||
     "View Goal";
+  const button = linkPath
+    ? `<a href="${escapeHtml(appLink(linkPath))}" style="background-color: #4CAF50; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">${escapeHtml(linkText)}</a>`
+    : "";
 
   return `
             <div style="font-family: Arial, sans-serif; font-size: 14px; color: #222;">
@@ -288,7 +305,7 @@ const buildHtml = (definition, goal, context, recipient, testRecipient) => {
                 <table style="border-collapse: collapse; margin: 12px 0;">${rowHtml}
                 </table>
                 ${note}
-                <a href="${escapeHtml(link)}" style="background-color: #4CAF50; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">${escapeHtml(linkText)}</a>
+                ${button}
                 <p style="margin-top: 20px;">Regards,<br/>Automation Team</p>
             </div>
         `;

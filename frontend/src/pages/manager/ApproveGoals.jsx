@@ -110,6 +110,7 @@ const ApproveGoals = () => {
             : `${isCfo ? 'CFO approvals are open only from day 16 to the end of the last month of each quarter.' : 'Manager/HOD approvals are open only on days 8-15 of the last month of each quarter.'} This quarter's window is `}
           {formatDisplayDate(approvalWindow.startDate)} through{' '}
           {formatDisplayDate(approvalWindow.endDate)}.
+          {approvalWindow.note && <span className="block mt-1">{approvalWindow.note}</span>}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

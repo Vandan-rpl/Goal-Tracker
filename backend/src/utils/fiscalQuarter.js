@@ -103,8 +103,26 @@ function getManagerHodApprovalWindow(date = new Date()) {
     };
   }
 
+  // One-time extension: the Add Goal window was extended to 12 Dec 2026, so
+  // the Dec 2026 Manager/HOD approval window runs 13-20 Dec instead of 8-15
+  // Dec. Applies to every December 2026 date, so 8-12 Dec stay closed and
+  // the reminder job sees the new dates. `note` is shown in the reminder mail.
+  const hodExtensionStart = new Date(2026, 11, 13);
+  const hodExtensionEnd = new Date(2026, 11, 20);
+  if (today.getFullYear() === 2026 && today.getMonth() === 11) {
+    return {
+      startDate: hodExtensionStart,
+      endDate: hodExtensionEnd,
+      isOpen: today >= hodExtensionStart && today <= hodExtensionEnd,
+      note: MANAGER_HOD_EXTENSION_NOTE,
+    };
+  }
+
   return getQuarterLastMonthWindow(...MANAGER_HOD_APPROVAL_DAYS, date);
 }
+
+const MANAGER_HOD_EXTENSION_NOTE =
+  "The goal approval timeline has been revised for this quarter only, to 13 Dec 2026 - 20 Dec 2026. The regular timeline (days 8-15 of the quarter's last month) applies from next quarter.";
 
 function getCfoApprovalWindow(date = new Date()) {
   const reopeningStart = new Date(2026, 10, 16);
@@ -120,8 +138,24 @@ function getCfoApprovalWindow(date = new Date()) {
     };
   }
 
+  // One-time extension: Manager/HOD approval moved to 13-20 Dec 2026, so the
+  // Dec 2026 CFO approval window runs 21-31 Dec instead of 16-31 Dec.
+  const cfoExtensionStart = new Date(2026, 11, 21);
+  const cfoExtensionEnd = new Date(2026, 11, 31);
+  if (today.getFullYear() === 2026 && today.getMonth() === 11) {
+    return {
+      startDate: cfoExtensionStart,
+      endDate: cfoExtensionEnd,
+      isOpen: today >= cfoExtensionStart && today <= cfoExtensionEnd,
+      note: CFO_EXTENSION_NOTE,
+    };
+  }
+
   return getQuarterLastMonthWindow(...CFO_APPROVAL_DAYS, date);
 }
+
+const CFO_EXTENSION_NOTE =
+  "The CFO goal approval timeline has been changed for this quarter only, to 21 Dec 2026 - 31 Dec 2026. The regular timeline (day 16 to the end of the quarter's last month) applies from next quarter.";
 
 function getFiscalQuarter(date = new Date()) {
   const localDate = toDate(date);

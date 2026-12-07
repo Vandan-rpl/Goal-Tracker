@@ -98,6 +98,19 @@ export const getManagerHodApprovalWindow = (date = new Date()) => {
     };
   }
 
+  // One-time extension (same as the backend): Dec 2026 Manager/HOD approval
+  // runs 13-20 Dec instead of 8-15 Dec, as Add Goal was extended to 12 Dec.
+  const hodExtensionStart = new Date(2026, 11, 13);
+  const hodExtensionEnd = new Date(2026, 11, 20);
+  if (today.getFullYear() === 2026 && today.getMonth() === 11) {
+    return {
+      startDate: hodExtensionStart,
+      endDate: hodExtensionEnd,
+      isOpen: today >= hodExtensionStart && today <= hodExtensionEnd,
+      note: 'The goal approval timeline has been revised for this quarter only (13 Dec - 20 Dec 2026).',
+    };
+  }
+
   return getQuarterLastMonthWindow(8, 15, date);
 };
 
@@ -112,6 +125,19 @@ export const getCfoApprovalWindow = (date = new Date()) => {
       startDate: reopeningStart,
       endDate: reopeningEnd,
       isOpen: true,
+    };
+  }
+
+  // One-time extension (same as the backend): Dec 2026 CFO approval runs
+  // 21-31 Dec instead of 16-31 Dec, after the extended Manager/HOD window.
+  const cfoExtensionStart = new Date(2026, 11, 21);
+  const cfoExtensionEnd = new Date(2026, 11, 31);
+  if (today.getFullYear() === 2026 && today.getMonth() === 11) {
+    return {
+      startDate: cfoExtensionStart,
+      endDate: cfoExtensionEnd,
+      isOpen: today >= cfoExtensionStart && today <= cfoExtensionEnd,
+      note: 'The CFO goal approval timeline has been changed for this quarter only (21 Dec - 31 Dec 2026).',
     };
   }
 

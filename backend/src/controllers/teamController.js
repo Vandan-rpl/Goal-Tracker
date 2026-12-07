@@ -4,19 +4,21 @@ const { canApproveOrRejectGoal } = require("./goalController");
 const { isGoLiveOpenQuarter } = require("../utils/fiscalQuarter");
 const { getGoalStatusLabel } = require("../constants/goalConstants");
 
-// Goals waiting for approval (submitted, not yet finally approved). Drives
-// the dot on Goal Review & Approval.
-const PENDING_REVIEW_STATUSES = ["Submitted", "Manager Approved", "HOD Approved"];
+// Goals waiting for approval, which drive the dot on Goal Review & Approval.
+// CFO: anything not yet finally approved. Manager/HOD: only "Submitted",
+// the one status they can act on.
+const CFO_PENDING_STATUSES = ["Submitted", "Manager Approved", "HOD Approved"];
+const MANAGER_HOD_PENDING_STATUSES = ["Submitted"];
 
 // Pending: active users with a goal waiting for approval.
 // Up: every manager above them (Reporting Manager or HOD, walked up the tree,
 // the same links the page expands), so the dot shows on each of them.
-const PENDING_CTE = `
+const pendingCte = (statuses) => `
   WITH Pending AS (
     SELECT DISTINCT g.UserID
     FROM dbo.Goals g
     INNER JOIN dbo.Users pu ON pu.UserID = g.UserID AND pu.IsActive = 1
-    WHERE g.GoalStatus IN (${PENDING_REVIEW_STATUSES.map((s) => `'${s}'`).join(", ")})
+    WHERE g.GoalStatus IN (${statuses.map((s) => `'${s}'`).join(", ")})
   ),
   Up AS (
     SELECT m.ManagerID, 1 AS Depth
@@ -61,6 +63,10 @@ const getTeamMembers = async (req, res) => {
     const pool = await poolPromise;
     const request = pool.request();
     request.input("ManagerID", sql.Int, managerId);
+
+    const PENDING_CTE = pendingCte(
+      loggedInRole === "BUSINESSHEAD" ? CFO_PENDING_STATUSES : MANAGER_HOD_PENDING_STATUSES,
+    );
 
     let query = "";
     if (isBusinessHeadRootView) {

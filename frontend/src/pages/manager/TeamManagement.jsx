@@ -38,7 +38,8 @@ const STATUS_BADGE_CLASSES = {
 const DEFAULT_STATUS_BADGE_CLASS = "bg-gray-100 text-gray-800";
 const QUARTER_OPTIONS = getFiscalQuarterOptions();
 
-// Dot on a row (CFO only): this user has a goal waiting for approval, or
+// Dot on a row: this user has a goal waiting for approval (for a
+// Manager/HOD, a submitted goal awaiting their approval), or
 // someone below them in the tree does (shown on every manager above them).
 const PendingDot = ({ user }) => {
   const own = Boolean(user.HasPendingGoals);
@@ -394,7 +395,7 @@ const TeamManagement = () => {
                       user={user}
                       depth={0}
                       onViewGoals={handleViewGoals}
-                      showPending={role === "BUSINESSHEAD"}
+                      showPending={["BUSINESSHEAD", "MANAGER", "HOD"].includes(role)}
                     />
                   ))
                 ) : (

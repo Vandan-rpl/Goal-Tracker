@@ -39,6 +39,9 @@ const GoalWindow = Object.freeze({
 const GoalWindowReminderStage = Object.freeze({
   OPENING: { key: "opening", daysBeforeStart: 1 },
   CLOSING: { key: "closing", daysBeforeEnd: 2 },
+  // Sent by hand (scripts/resendGoalWindowReminder.js) when a window's dates
+  // change after its reminder went out.
+  REVISED: { key: "revised" },
 });
 
 // Goal end-date reminders sent by jobs/goalDueReminderJob.js. Each stage is
