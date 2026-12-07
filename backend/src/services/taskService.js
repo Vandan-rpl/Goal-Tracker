@@ -8,6 +8,14 @@ const { getIO } = require("../sockets/io");
 const { sendTaskMail } = require("./taskMailService");
 const { parseReportQuery, getBusinessHeadTeam, buildReport } = require("../utils/moduleReport");
 const {
+    TASK_IMPORT_STATUSES,
+    TaskImportError,
+    buildTaskImportTemplate,
+    parseTaskImportFile,
+    employeeLabel,
+    matchKey: importMatchKey,
+} = require("../utils/taskImportParser");
+const {
     TASK_PRIORITIES,
     TaskStatus,
     TASK_STATUSES,
@@ -725,19 +733,59 @@ const reloadTask = async (taskId, user) => {
  * responsiblePersonId is ignored). projectId never comes from the request
  * body.
  */
+// Task Name / Priority / Due Date / Status / User's Remarks of a self-added
+// task (Add Task and My Tasks' Submit). Pushes to `errors`.
+const checkOwnTaskInput = (body, errors) => ({
+    taskName: checkTaskName(body.taskName, errors),
+    priority: checkPriority(body.priority, errors),
+    dueDate: checkDueDate(body.dueDate, errors),
+    status: has(body, "status") && text(body.status) ? checkStatus(body.status, errors) : TaskStatus.NOT_STARTED,
+    userRemarks: checkRemarks(body.userRemarks, "User's Remarks", errors),
+});
+
+/**
+ * Insert one self-added task and its Created log row, inside the caller's
+ * transaction. projectId set = a project task with the user as Responsible
+ * Person (membership is checked by the caller). Returns the new TaskID.
+ */
+const insertOwnTask = async (transaction, { userId, input, projectId = null }) => {
+    // Project task: the member adding it is its Responsible Person.
+    const responsiblePersonId = projectId ? userId : null;
+
+    const newTaskId = await taskModel.insertTask(transaction, {
+        ...input,
+        userId,
+        assignedBy: null,
+        cfoRemarks: null,
+        createdBy: userId,
+        projectId,
+        responsiblePersonId,
+    });
+
+    await taskModel.insertActivity(transaction, {
+        taskId: newTaskId,
+        actionBy: userId,
+        action: TaskAction.CREATED,
+        newValue: snapshot({
+            UserID: userId,
+            TaskName: input.taskName,
+            Priority: input.priority,
+            DueDate: input.dueDate,
+            Status: input.status,
+            UserRemarks: input.userRemarks,
+            ProjectID: projectId,
+            ResponsiblePersonID: responsiblePersonId,
+        }),
+    });
+
+    return newTaskId;
+};
+
 const createTask = async (body = {}, user, { projectId = null } = {}) => {
     const userId = Number(user.userId);
     const errors = [];
 
-    const input = {
-        taskName: checkTaskName(body.taskName, errors),
-        priority: checkPriority(body.priority, errors),
-        dueDate: checkDueDate(body.dueDate, errors),
-        status: has(body, "status") && text(body.status) ? checkStatus(body.status, errors) : TaskStatus.NOT_STARTED,
-        userRemarks: checkRemarks(body.userRemarks, "User's Remarks", errors),
-    };
-    // Project task: the member adding it is its Responsible Person.
-    const responsiblePersonId = projectId ? userId : null;
+    const input = checkOwnTaskInput(body, errors);
 
     if (errors.length > 0) throw validationError(errors);
 
@@ -746,36 +794,65 @@ const createTask = async (body = {}, user, { projectId = null } = {}) => {
             throw forbidden("Only members of this project can add tasks to it.");
         }
 
-        const newTaskId = await taskModel.insertTask(transaction, {
-            ...input,
-            userId,
-            assignedBy: null,
-            cfoRemarks: null,
-            createdBy: userId,
-            projectId,
-            responsiblePersonId,
-        });
-
-        await taskModel.insertActivity(transaction, {
-            taskId: newTaskId,
-            actionBy: userId,
-            action: TaskAction.CREATED,
-            newValue: snapshot({
-                UserID: userId,
-                TaskName: input.taskName,
-                Priority: input.priority,
-                DueDate: input.dueDate,
-                Status: input.status,
-                UserRemarks: input.userRemarks,
-                ProjectID: projectId,
-                ResponsiblePersonID: responsiblePersonId,
-            }),
-        });
-
-        return newTaskId;
+        return await insertOwnTask(transaction, { userId, input, projectId });
     });
 
     return await reloadTask(taskId, user);
+};
+
+/**
+ * Add several self-added tasks at once (My Tasks' single Submit). body.tasks
+ * = [{ projectId?, taskName, priority, dueDate, status, userRemarks }]. Same
+ * checks as Add Task (and, with a projectId, as adding a task on the
+ * project page); all rows are saved in one transaction, none if any row is
+ * invalid. Row numbers in errors count the rows sent.
+ */
+const createTasks = async (body = {}, user) => {
+    const userId = Number(user.userId);
+    const rows = Array.isArray(body.tasks) ? body.tasks : [];
+    const errors = [];
+
+    if (rows.length === 0) throw validationError(["Add at least one task."]);
+
+    const inputs = rows.map((row, index) => {
+        const safeRow = row || {};
+        const rowErrors = [];
+
+        let projectId = null;
+        if (safeRow.projectId !== undefined && safeRow.projectId !== null && safeRow.projectId !== "") {
+            const rawProjectId = Number(safeRow.projectId);
+            if (Number.isInteger(rawProjectId) && rawProjectId > 0) projectId = rawProjectId;
+            else rowErrors.push("Invalid project.");
+        }
+
+        const input = checkOwnTaskInput(safeRow, rowErrors);
+        rowErrors.forEach((message) => errors.push(`Row ${index + 1}: ${message}`));
+        return { projectId, input };
+    });
+
+    if (errors.length > 0) throw validationError(errors);
+
+    const createdIds = await withTransaction(async (transaction) => {
+        const checkedProjects = new Set();
+        for (const [index, { projectId }] of inputs.entries()) {
+            if (!projectId || checkedProjects.has(projectId)) continue;
+            if (!(await projectModel.getProject(transaction, projectId))) {
+                throw validationError([`Row ${index + 1}: The selected project no longer exists.`]);
+            }
+            if (!(await projectModel.isActiveMember(transaction, projectId, userId))) {
+                throw validationError([`Row ${index + 1}: Only members of this project can add tasks to it.`]);
+            }
+            checkedProjects.add(projectId);
+        }
+
+        const out = [];
+        for (const { projectId, input } of inputs) {
+            out.push(await insertOwnTask(transaction, { userId, input, projectId }));
+        }
+        return out;
+    });
+
+    return { createdCount: createdIds.length, taskIds: createdIds };
 };
 
 // { sent } from sendTaskMail -> what the Business Head sees.
@@ -796,11 +873,22 @@ const DEFAULT_MANAGER_ASSIGN_REMARKS = "Assigned by Reporting Manager";
 // The Business Head's remark goes to CFO's Remarks (blank = "Assigned by
 // CFO"); anyone else's to Manager's Remarks (blank = defaultManagerRemarks,
 // "Assigned by Reporting Manager" on Assign Task, none on project pages).
+// Status (optional, blank = Not Started) is the task's starting status; an
+// assigned task cannot start as Completed.
 const checkAssignInput = (body, errors, { byBusinessHead = false, defaultManagerRemarks = null } = {}) => {
+    let status = TaskStatus.NOT_STARTED;
+    if (has(body, "status") && text(body.status)) {
+        status = checkStatus(body.status, errors);
+        if (status === TaskStatus.COMPLETED) {
+            errors.push("An assigned task cannot start as Completed.");
+        }
+    }
+
     const input = {
         taskName: checkTaskName(body.taskName, errors),
         priority: checkPriority(body.priority, errors),
         dueDate: checkDueDate(body.dueDate, errors, { notPast: true }),
+        status,
         cfoRemarks: null,
         managerRemarks: null,
     };
@@ -826,7 +914,7 @@ const insertAssignedTask = async (transaction, { employeeId, input, businessHead
         ...input,
         ...project,
         userId: employeeId,
-        status: TaskStatus.NOT_STARTED,
+        status: input.status || TaskStatus.NOT_STARTED,
         userRemarks: null,
         assignedBy: businessHeadId,
         createdBy: businessHeadId,
@@ -841,7 +929,7 @@ const insertAssignedTask = async (transaction, { employeeId, input, businessHead
             TaskName: input.taskName,
             Priority: input.priority,
             DueDate: input.dueDate,
-            Status: TaskStatus.NOT_STARTED,
+            Status: input.status || TaskStatus.NOT_STARTED,
             CFORemarks: input.cfoRemarks,
             ManagerRemarks: input.managerRemarks,
             AssignedBy: businessHeadId,
@@ -895,12 +983,10 @@ const assigneeError = (user) => (isBusinessHead(user)
     ? "Selected employee must be an active user with Task Tracker access (grade 303 and above)."
     : "Selected employee must be an active direct report of yours with Task Tracker access (grade 303 and above).");
 
-const MAX_BULK_ASSIGN = 100;
-
 /**
  * Assign several tasks at once (Business Head, Assign Task page).
- * body.tasks = [{ employeeId, projectId, taskName, priority, dueDate,
- * cfoRemarks }], one employee per row. projectId (optional) = a project the
+ * body.tasks = [{ employeeId, projectId, taskName, priority, dueDate, status,
+ * cfoRemarks }], one employee per row; status (optional) = starting status, blank = Not Started. projectId (optional) = a project the
  * employee is an active member of or created; the task is then a project task with
  * them as Responsible Person, like an assignment from the project page. All rows are saved in one transaction (none if any
  * row is invalid); then one "New task assigned" email per task.
@@ -914,9 +1000,6 @@ const assignTasks = async (body = {}, user) => {
     const errors = [];
 
     if (rows.length === 0) throw validationError(["Add at least one task."]);
-    if (rows.length > MAX_BULK_ASSIGN) {
-        throw validationError([`You can assign at most ${MAX_BULK_ASSIGN} tasks at a time.`]);
-    }
 
     const inputs = rows.map((row, index) => {
         const safeRow = row || {};
@@ -1236,6 +1319,184 @@ const deleteTask = async (taskIdParam, user) => {
     return { TaskID: taskId };
 };
 
+/**
+ * ------------------------------------------------------------
+ * Excel upload (My Tasks and Assign Task)
+ * ------------------------------------------------------------
+ * The template and the upload only help fill the task rows on the page.
+ * Nothing is saved here: the page's Submit saves the rows (createTasks /
+ * assignTasks) with the usual checks.
+ */
+
+const IMPORT_MODES = Object.freeze(["my", "assign"]);
+
+const parseImportMode = (value) => {
+    const mode = text(value).toLowerCase();
+    if (!IMPORT_MODES.includes(mode)) throw validationError(["mode must be 'my' or 'assign'."]);
+    return mode;
+};
+
+/**
+ * Template for the logged-in user: dropdown lists of the employees they may
+ * assign to (assign mode, as "Name (Employee Code)") and the projects they
+ * may pick (My Tasks: their own; Assign Task: any project of one of their
+ * assignable employees). Returns { buffer, fileName }.
+ */
+const getImportTemplate = async (user, modeParam) => {
+    const mode = parseImportMode(modeParam);
+    const pool = await poolPromise;
+
+    let employees = [];
+    let projects;
+    if (mode === "assign") {
+        await assertCanAssign(user);
+        const list = await taskModel.getAssignableEmployees(pool, user.userId, assigneeScope(user));
+        employees = list.map(employeeLabel);
+        projects = await projectModel.listProjectsOfUsers(pool, list.map((employee) => employee.UserID));
+    } else {
+        projects = await projectModel.listUserProjects(pool, Number(user.userId));
+    }
+
+    const projectNames = [...new Set(projects.map((project) => project.ProjectName))];
+    const buffer = await buildTaskImportTemplate(mode, { employees, projects: projectNames });
+    return {
+        buffer,
+        fileName: mode === "assign" ? "Assign_Task_Upload_Template.xlsx" : "My_Tasks_Upload_Template.xlsx",
+    };
+};
+
+// Employee cell -> assignable employee: "Name (Employee Code)" or the
+// Employee Code alone (case and extra spaces ignored).
+const buildEmployeeMatcher = (employees) => {
+    const byLabel = new Map();
+    const byCode = new Map();
+    employees.forEach((employee) => {
+        byLabel.set(importMatchKey(employeeLabel(employee)), employee);
+        if (employee.EmployeeCode) byCode.set(importMatchKey(employee.EmployeeCode), employee);
+    });
+
+    return (value) => {
+        const key = importMatchKey(value);
+        if (!key) return null;
+        if (byLabel.has(key)) return byLabel.get(key);
+        if (byCode.has(key)) return byCode.get(key);
+        // "Name (Code)" with the name spelled differently: go by the code.
+        const code = /\(([^()]+)\)\s*$/.exec(key);
+        return code && byCode.has(importMatchKey(code[1])) ? byCode.get(importMatchKey(code[1])) : null;
+    };
+};
+
+/**
+ * Read an uploaded .xlsx (mode "my" or "assign") into rows for the page.
+ * Values are matched case-insensitively: Employee (assign) against the
+ * employees this user may assign to; Priority and Status against the
+ * allowed values (blank Status = Not Started); Due Date from a date cell or
+ * DD-MM-YYYY text. Project is returned as text and matched on the page,
+ * against the same project lists its dropdowns use.
+ * Rows whose Task Name repeats an open task of the same user, or an earlier
+ * row of the file for the same user, are skipped (the page also skips rows
+ * that repeat one already on it). A value that could not be matched is
+ * left blank, with the reason in `issues`, so the page can highlight it.
+ * Returns { rows: [{ rowNumber, employeeId, project, taskName, priority,
+ * status, dueDate, issues }], skipped: [{ rowNumber, reason }] }.
+ */
+const importTaskSheet = async (user, modeParam, file) => {
+    const mode = parseImportMode(modeParam);
+    if (!file?.buffer) throw validationError(["Choose an .xlsx file to upload."]);
+
+    const pool = await poolPromise;
+    let matchEmployee = null;
+    if (mode === "assign") {
+        await assertCanAssign(user);
+        const employees = await taskModel.getAssignableEmployees(pool, user.userId, assigneeScope(user));
+        matchEmployee = buildEmployeeMatcher(employees);
+    }
+
+    let parsed;
+    try {
+        parsed = await parseTaskImportFile(file.buffer, mode);
+    } catch (error) {
+        if (error instanceof TaskImportError) throw new AppError(error.message, StatusCodes.BAD_REQUEST);
+        throw new AppError("The file could not be read. Upload a valid .xlsx file.", StatusCodes.BAD_REQUEST);
+    }
+
+    const rows = parsed.map((row) => {
+        const issues = {};
+        let employeeId = "";
+        let ownerId = Number(user.userId);
+
+        if (mode === "assign") {
+            ownerId = null;
+            if (row.employee) {
+                const employee = matchEmployee(row.employee);
+                if (employee) {
+                    employeeId = String(employee.UserID);
+                    ownerId = employee.UserID;
+                } else {
+                    issues.employee = `"${row.employee}" is not an employee you can assign tasks to. Write it as Name (Employee Code) or the Employee Code.`;
+                }
+            }
+        }
+
+        let priority = "";
+        if (row.priority) {
+            priority = TASK_PRIORITIES.find((value) => value.toLowerCase() === importMatchKey(row.priority)) || "";
+            if (!priority) issues.priority = `"${row.priority}" is not a Priority (${TASK_PRIORITIES.join(", ")}).`;
+        }
+
+        let status = TaskStatus.NOT_STARTED;
+        if (row.status) {
+            status = TASK_IMPORT_STATUSES.find((value) => value.toLowerCase() === importMatchKey(row.status)) || "";
+            if (!status) issues.status = `"${row.status}" is not a Status for a new task (${TASK_IMPORT_STATUSES.join(", ")}).`;
+        }
+
+        if (row.dueDateRaw) {
+            issues.dueDate = `"${row.dueDateRaw}" is not a date. Use DD-MM-YYYY.`;
+        }
+
+        return {
+            rowNumber: row.rowNumber,
+            ownerId,
+            employeeId,
+            project: row.project,
+            taskName: row.taskName,
+            priority,
+            status,
+            dueDate: row.dueDate,
+            issues,
+        };
+    });
+
+    // Duplicates: open tasks of the same user, then earlier rows of the file.
+    const ownerIds = [...new Set(rows.map((row) => row.ownerId).filter(Boolean))];
+    const openNames = new Set(
+        (await taskModel.listOpenTaskNames(pool, ownerIds))
+            .map((task) => `${task.UserID}|${importMatchKey(task.TaskName)}`),
+    );
+
+    const seen = new Map(); // owner|name -> first Excel row number
+    const kept = [];
+    const skipped = [];
+    rows.forEach(({ ownerId, ...row }) => {
+        const nameKey = importMatchKey(row.taskName);
+        if (ownerId && nameKey) {
+            const key = `${ownerId}|${nameKey}`;
+            if (openNames.has(key)) {
+                skipped.push({ rowNumber: row.rowNumber, reason: "task already exists for this user" });
+                return;
+            }
+            if (seen.has(key)) {
+                skipped.push({ rowNumber: row.rowNumber, reason: `same task as row ${seen.get(key)} of the file for this user` });
+                return;
+            }
+            seen.set(key, row.rowNumber);
+        }
+        kept.push(row);
+    });
+
+    return { rows: kept, skipped };
+};
+
 module.exports = {
     // Shared with projectService: project tasks follow the same rules.
     helpers: {
@@ -1276,9 +1537,12 @@ module.exports = {
     getTaskById,
     markTasksSeen,
     createTask,
+    createTasks,
     assignTask,
     assignTasks,
     getAssignedByMonth,
+    getImportTemplate,
+    importTaskSheet,
     updateTask,
     submitCFORemarks,
     submitManagerRemarks,

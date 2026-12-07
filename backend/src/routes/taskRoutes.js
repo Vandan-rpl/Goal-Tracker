@@ -6,6 +6,7 @@ const projectController = require("../controllers/projectController");
 const { verifyToken, verifyRole } = require("../middleware/authMiddleware");
 const { verifyTaskUser } = require("../middleware/projectCreatorMiddleware");
 const Roles = require("../constants/roles");
+const goalImportUpload = require("../middleware/goalImportUpload");
 
 /**
  * ============================================================
@@ -120,9 +121,25 @@ router.get("/assign/month", verifyTaskUser, taskController.getAssignedByMonth);
 
 /**
  * Assign Several Tasks, one employee per row (Business Head)
- * POST /api/v1/tasks/assign/bulk   body: { tasks: [{ employeeId, taskName, priority, dueDate }] }
+ * POST /api/v1/tasks/assign/bulk   body: { tasks: [{ employeeId, projectId?, taskName, priority, dueDate, status? }] }
  */
 router.post("/assign/bulk", verifyTaskUser, taskController.assignTasks);
+
+/**
+ * Excel upload (My Tasks / Assign Task). The template is built for the
+ * logged-in user; the import reads the file and saves nothing (.xlsx only,
+ * same upload limits as the Add Goal Excel upload).
+ * GET  /api/v1/tasks/sheet/template?mode=my|assign
+ * POST /api/v1/tasks/sheet/import?mode=my|assign   multipart field: file
+ */
+router.get("/sheet/template", verifyTaskUser, taskController.downloadImportTemplate);
+router.post("/sheet/import", verifyTaskUser, goalImportUpload, taskController.importTaskSheet);
+
+/**
+ * Add Several Tasks, self-added (My Tasks' single Submit; all or none)
+ * POST /api/v1/tasks/bulk   body: { tasks: [{ projectId?, taskName, priority, dueDate, status, userRemarks }] }
+ */
+router.post("/bulk", verifyTaskUser, taskController.createTasks);
 
 /**
  * ------------------------------------------------------------

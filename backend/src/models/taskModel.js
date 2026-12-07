@@ -421,6 +421,36 @@ const markTasksSeen = async (db, userId, taskIds) => {
 };
 
 /**
+ * Task Names of the users' open (not Completed, not deleted) tasks, as
+ * [{ UserID, TaskName }]. Used by the Excel upload to skip duplicates.
+ * Ids are sent in chunks to stay under SQL Server's parameter limit.
+ */
+const listOpenTaskNames = async (db, userIds) => {
+    const ids = [...new Set(userIds.filter((id) => Number.isInteger(id) && id > 0))];
+    const out = [];
+
+    for (let start = 0; start < ids.length; start += 1000) {
+        const chunk = ids.slice(start, start + 1000);
+        const request = db.request().input("Completed", sql.NVarChar(20), TaskStatus.COMPLETED);
+        const idParams = chunk.map((id, index) => {
+            request.input(`UserID${index}`, sql.Int, id);
+            return `@UserID${index}`;
+        });
+
+        const result = await request.query(`
+            SELECT UserID, TaskName
+            FROM dbo.Tasks
+            WHERE IsDeleted = 0
+              AND Status <> @Completed
+              AND UserID IN (${idParams.join(", ")});
+        `);
+        out.push(...result.recordset);
+    }
+
+    return out;
+};
+
+/**
  * True if the viewer has at least one direct report (Team Tasks access)
  */
 const hasDirectReports = async (db, viewerId) => {
@@ -874,6 +904,7 @@ module.exports = {
     listTasks,
     countUnseenTasks,
     markTasksSeen,
+    listOpenTaskNames,
     hasDirectReports,
     hasAssignableReportees,
     getAssignableEmployees,

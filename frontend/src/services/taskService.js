@@ -119,10 +119,47 @@ export const assignTask = async ({ employeeId, taskName, priority, dueDate, cfoR
     return response.data.data;
 };
 
-// Business Head, Assign Task page. tasks = [{ employeeId, taskName, priority,
+// Business Head, Assign Task page. tasks = [{ employeeId, projectId, taskName, priority, status,
 // dueDate }]; all saved or none. Returns { assignedCount, mailSent, mailWarning }.
 export const assignTasks = async (tasks) => {
     const response = await api.post('/tasks/assign/bulk', { tasks });
+    return response.data.data;
+};
+
+// My Tasks' single Submit. tasks = [{ projectId, taskName, priority,
+// dueDate, status, userRemarks }]; all saved or none.
+// Returns { createdCount, taskIds }.
+export const createTasks = async (tasks) => {
+    const response = await api.post('/tasks/bulk', { tasks });
+    return response.data.data;
+};
+
+// Excel upload (mode "my" = My Tasks, "assign" = Assign Task).
+// Template: built for the logged-in user; saved as a download.
+export const downloadTaskTemplate = async (mode) => {
+    const response = await api.get('/tasks/sheet/template', { params: { mode }, responseType: 'blob' });
+    const url = window.URL.createObjectURL(
+        new Blob([response.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    );
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', mode === 'assign' ? 'Assign_Task_Upload_Template.xlsx' : 'My_Tasks_Upload_Template.xlsx');
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+};
+
+// Reads the file; saves nothing. Returns { rows: [{ rowNumber, employeeId,
+// project, taskName, priority, status, dueDate, issues }], skipped:
+// [{ rowNumber, reason }] }.
+export const importTaskSheet = async (mode, file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await api.post('/tasks/sheet/import', formData, {
+        params: { mode },
+        headers: { 'Content-Type': 'multipart/form-data' },
+    });
     return response.data.data;
 };
 

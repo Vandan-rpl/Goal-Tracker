@@ -798,7 +798,7 @@ const AddGoal = () => {
                     disabled={downloadingTemplate}
                     className="inline-flex cursor-pointer items-center gap-1.5 border border-blue-200 bg-white px-3.5 py-2 text-sm font-semibold text-[#2c3e82] transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {downloadingTemplate ? "Downloading..." : "Download Template"}
+                    {downloadingTemplate ? "Downloading..." : "Download Excel Template"}
                   </button>
                   <button
                     type="button"
@@ -811,7 +811,7 @@ const AddGoal = () => {
                     }
                     className="inline-flex cursor-pointer items-center gap-1.5 bg-[#2c3e82] px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {importing ? "Reading file..." : "Upload Excel"}
+                    {importing ? "Reading file..." : "Upload Excel Template"}
                   </button>
                   <input
                     ref={fileInputRef}
@@ -826,43 +826,6 @@ const AddGoal = () => {
                   />
                 </div>
               </div>
-
-              <details className="mt-3 text-xs text-slate-600">
-                <summary className="cursor-pointer font-semibold text-[#2c3e82]">
-                  Excel format
-                </summary>
-                <ul className="mt-2 list-disc space-y-1 pl-5">
-                  <li>
-                    .xlsx file. Only the first sheet is read, and the first row
-                    must be the header row.
-                  </li>
-                  <li>
-                    Columns (all required, any order; other columns are
-                    ignored):{" "}
-                    {EXCEL_COLUMNS.map((column, index) => (
-                      <span key={column}>
-                        {index > 0 && ", "}
-                        <strong>{column}</strong>
-                      </span>
-                    ))}
-                    .
-                  </li>
-                  <li>Priority: {GOAL_PRIORITIES.join(", ")}.</li>
-                  <li>
-                    Weightage: a number, e.g. 20 for 20%. The header can be
-                    just "Weightage"; symbols in headers are ignored.
-                  </li>
-                  <li>Start Date and End Date: DD-MM-YYYY.</li>
-                  <li>
-                    One goal per row. Sub-goals and joint accountability are
-                    added in the worksheet after upload.
-                  </li>
-                  <li>
-                    Tip: use <strong>Download Template</strong> to start with
-                    the right columns.
-                  </li>
-                </ul>
-              </details>
 
               {importReport && (
                 <div

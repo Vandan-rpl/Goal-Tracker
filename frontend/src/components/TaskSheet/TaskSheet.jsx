@@ -1,12 +1,14 @@
-import React, { useState } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useState } from "react";
 import { toast } from "react-toastify";
 import ConfirmDialog from "../ConfirmDialog/ConfirmDialog";
 import { useAuth } from "../../context/AuthContext";
+import { findProjectByName, invalidCellClass, taskMatchKey } from "../../utils/taskImport";
 import {
   assignProjectTask,
   assignTask,
   createProjectTask,
   createTask,
+  createTasks,
   deleteProjectGroup,
   deleteTask,
   getTaskApiError,
@@ -157,8 +159,14 @@ const toSheetItems = (tasks, collapseGroups) => {
  *                   projects [{ ProjectID, ProjectName }], or null while
  *                   loading. Adds a Project column; a new row can pick one
  *                   to add the task to that project. Omit for no column.
+ *   bulkSubmit      own mode outside a project (My Tasks): new rows have no
+ *                   Submit of their own; one Submit below the sheet saves
+ *                   every filled new row together (all or none). New rows
+ *                   are numbered on from the last task, can be removed, and
+ *                   their problems are highlighted per cell. With it, the
+ *                   ref offers addImportedRows(rows) for the Excel upload.
  */
-export default function TaskSheet({
+const TaskSheet = forwardRef(function TaskSheet({
   groups,
   mode = "assign",
   project = null,
@@ -168,8 +176,10 @@ export default function TaskSheet({
   newTaskIds = null,
   onSaved,
   ownProjects = undefined,
-}) {
+  bulkSubmit = false,
+}, ref) {
   const isAssignMode = mode === "assign";
+  const isBulk = bulkSubmit && !isAssignMode && !project;
   const { user } = useAuth();
   const remarksLabel = CFO_REMARKS_LABEL;
   const collapseGroups = Boolean(project) && isAssignMode;
@@ -200,14 +210,18 @@ export default function TaskSheet({
   const isDirty = (key, task) => {
     const draft = drafts[key];
     if (!draft) return false;
+    // A row from an Excel upload counts as filled until it is removed.
+    if (!task && draft.imported) return true;
     const base = task ? draftFromTask(task) : EMPTY_DRAFT;
     return Object.keys(base).some((field) => trimmed(draft[field]) !== trimmed(base[field]));
   };
 
-  const updateCell = (key, task, field, value) => {
-    setDrafts((current) => ({ ...current, [key]: { ...draftOf(key, task), [field]: value } }));
+  const updateCells = (key, task, changes) => {
+    setDrafts((current) => ({ ...current, [key]: { ...(current[key] || draftOf(key, task)), ...changes } }));
     setRowErrors((current) => ({ ...current, [key]: undefined }));
   };
+
+  const updateCell = (key, task, field, value) => updateCells(key, task, { [field]: value });
 
   const clearRow = (key) => {
     setDrafts((current) => {
@@ -248,6 +262,186 @@ export default function TaskSheet({
       if (remaining.length < blankRows) remaining.push(nextNewRowKey(employeeId));
       return { ...current, [employeeId]: remaining };
     });
+
+  // ---------- Single Submit and Excel upload (bulkSubmit, My Tasks) ----------
+
+  // New rows checked by the single Submit: their problems are shown (an
+  // uploaded row's always are) until fixed.
+  const [checkedKeys, setCheckedKeys] = useState(() => new Set());
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkError, setBulkError] = useState(null); // { message, details }
+
+  // The group new rows are added to (My Tasks has one: the user).
+  const addGroup = groups.find((group) => group.canAdd) || null;
+
+  /**
+   * Problems of a new row, by cell ({ project, taskName, priority, dueDate,
+   * status, userRemarks }); empty = OK. Same rules as a new row's own
+   * Submit (validate below), plus the cells an Excel upload can leave
+   * unusable: `issues` says why the Excel value could not be used, and
+   * `excelProject` is a project name not matched to one of the user's
+   * projects.
+   */
+  const newRowFieldErrors = (draft) => {
+    const errors = {};
+    const issues = draft.issues || {};
+    // An Excel project that is not one of the user's projects is simply
+    // left blank (see the note in the Project cell); only wait while the
+    // projects are still loading.
+    if (draft.excelProject && !draft.projectId && ownProjects === null) {
+      errors.project = "Checking your projects...";
+    }
+    const name = draft.taskName.trim();
+    if (!name) errors.taskName = "Task Name is required.";
+    else if (name.length > TASK_NAME_MAX) errors.taskName = `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
+    if (!draft.priority) errors.priority = issues.priority || "Priority is required.";
+    if (!draft.dueDate) errors.dueDate = issues.dueDate || "Due Date is required.";
+    if (!draft.status) errors.status = issues.status || "Status is required.";
+    if (draft.userRemarks.trim().length > TASK_REMARKS_MAX) {
+      errors.userRemarks = `User's Remarks cannot exceed ${TASK_REMARKS_MAX} characters.`;
+    }
+    return errors;
+  };
+
+  // Remove a new row; at least blankRows rows stay.
+  const removeNewRow = (employeeId, key) => {
+    clearRow(key);
+    retireNewRow(employeeId, key);
+  };
+
+  // Projects loaded after an upload: select the uploaded rows' projects.
+  useEffect(() => {
+    if (!Array.isArray(ownProjects)) return;
+    setDrafts((current) => {
+      let changed = false;
+      const next = { ...current };
+      Object.entries(current).forEach(([key, draft]) => {
+        if (!draft.excelProject || draft.projectId) return;
+        const match = findProjectByName(ownProjects, draft.excelProject);
+        if (match) {
+          next[key] = { ...draft, projectId: String(match.ProjectID), excelProject: "" };
+          changed = true;
+        }
+      });
+      return changed ? next : current;
+    });
+  }, [ownProjects]);
+
+  /**
+   * Excel rows -> new rows below the new rows already filled in (blank rows
+   * move to the bottom); nothing is removed or saved. Rows repeating a Task
+   * Name already typed in a new row are skipped. Returns the upload
+   * summary { loaded, skipped, problems }.
+   */
+  const addImportedRows = (excelRows) => {
+    if (!addGroup) return { loaded: 0, skipped: [], problems: 0 };
+    const employeeId = addGroup.employee.UserID;
+    const keys = newRowKeysFor(employeeId);
+    const filledKeys = keys.filter((key) => isDirty(key, null));
+    const blankKeys = keys.filter((key) => !isDirty(key, null));
+
+    const pageNames = new Set(filledKeys.map((key) => taskMatchKey(draftOf(key, null).taskName)).filter(Boolean));
+    const skipped = [];
+    const kept = excelRows.filter((excelRow) => {
+      const nameKey = taskMatchKey(excelRow.taskName);
+      if (nameKey && pageNames.has(nameKey)) {
+        skipped.push({ rowNumber: excelRow.rowNumber, reason: "same task is already on the page" });
+        return false;
+      }
+      return true;
+    });
+
+    const imported = kept.map((excelRow) => {
+      const match = findProjectByName(ownProjects, excelRow.project);
+      return [
+        nextNewRowKey(employeeId),
+        {
+          ...EMPTY_DRAFT,
+          taskName: excelRow.taskName || "",
+          priority: excelRow.priority || "",
+          dueDate: excelRow.dueDate || "",
+          status: excelRow.status || "",
+          projectId: match ? String(match.ProjectID) : "",
+          excelProject: match ? "" : excelRow.project || "",
+          imported: true,
+          issues: excelRow.issues || {},
+        },
+      ];
+    });
+
+    setDrafts((current) => ({ ...current, ...Object.fromEntries(imported) }));
+    setNewRowKeys((current) => ({
+      ...current,
+      [employeeId]: [...filledKeys, ...imported.map(([key]) => key), ...blankKeys],
+    }));
+    setBulkError(null);
+
+    const problems = imported.filter(([, draft]) => Object.keys(newRowFieldErrors(draft)).length > 0).length;
+    return { loaded: imported.length, skipped, problems };
+  };
+
+  useImperativeHandle(ref, () => ({ addImportedRows }));
+
+  // The single Submit: every filled new row, all saved or none.
+  const submitAllNewRows = async () => {
+    if (!addGroup) return;
+    const employeeId = addGroup.employee.UserID;
+    const keys = newRowKeysFor(employeeId);
+    const filled = keys.filter((key) => isDirty(key, null));
+    const baseSerial = toSheetItems(addGroup.tasks, collapseGroups).length;
+
+    setBulkError(null);
+    if (filled.length === 0) {
+      setBulkError({ message: "Fill in at least one row to save.", details: [] });
+      return;
+    }
+    setCheckedKeys((current) => new Set([...current, ...filled]));
+    if (filled.some((key) => Object.keys(newRowFieldErrors(draftOf(key, null))).length > 0)) {
+      setBulkError({ message: "Please fix the highlighted rows.", details: [] });
+      return;
+    }
+
+    setBulkSaving(true);
+    try {
+      const result = await createTasks(
+        filled.map((key) => {
+          const draft = draftOf(key, null);
+          return {
+            projectId: draft.projectId ? Number(draft.projectId) : null,
+            taskName: draft.taskName.trim(),
+            priority: draft.priority,
+            dueDate: draft.dueDate,
+            status: draft.status,
+            userRemarks: draft.userRemarks.trim(),
+          };
+        }),
+      );
+      toast.success(`${result.createdCount} task(s) added.`);
+
+      setDrafts((current) => {
+        const next = { ...current };
+        filled.forEach((key) => delete next[key]);
+        return next;
+      });
+      setNewRowKeys((current) => {
+        const remaining = (current[employeeId] || keys).filter((key) => !filled.includes(key));
+        while (remaining.length < blankRows) remaining.push(nextNewRowKey(employeeId));
+        return { ...current, [employeeId]: remaining };
+      });
+      setCheckedKeys(new Set());
+      await onSaved?.(employeeId);
+    } catch (err) {
+      const apiError = getTaskApiError(err, "Failed to add the tasks.");
+      // Backend row numbers count only the filled rows; map them to Sr.No.
+      const serialOf = filled.map((key) => baseSerial + keys.indexOf(key) + 1);
+      const details = apiError.details.map((detail) =>
+        detail.replace(/^Row (\d+):/, (match, n) => `Row ${serialOf[Number(n) - 1] ?? n}:`),
+      );
+      setBulkError({ message: apiError.message, details });
+    } finally {
+      setBulkSaving(false);
+    }
+  };
 
   // Which cells of a row can be edited.
   const editableCells = (task) => {
@@ -542,9 +736,19 @@ export default function TaskSheet({
     const editable = editableCells(task);
     const canSubmit = editable.details || editable.status || editable.cfoRemarks || editable.userRemarks || editable.responsible;
     const dirty = isDirty(key, task);
-    const saving = savingKey === key;
-    const submit = () => (isNewRow ? submitNewRow(key, employee) : submitTaskRow(task));
-    const rowError = rowErrors[key];
+    // bulkSubmit: new rows are saved by the Submit below the sheet; Enter
+    // does nothing there.
+    const bulkNewRow = isBulk && isNewRow;
+    const saving = savingKey === key || (bulkNewRow && bulkSaving);
+    const submit = () => {
+      if (bulkNewRow) return;
+      if (isNewRow) submitNewRow(key, employee);
+      else submitTaskRow(task);
+    };
+    const fieldErrors =
+      bulkNewRow && dirty && (draft.imported || checkedKeys.has(key)) ? newRowFieldErrors(draft) : {};
+    const cellError = (field) => (fieldErrors[field] ? invalidCellClass : "");
+    const rowError = [Object.values(fieldErrors).join(" "), rowErrors[key]].filter(Boolean).join(" ");
     const isNew = Boolean(task && newTaskIds?.has(task.TaskID));
     const dueMin =
       (isNewRow && isAssignMode) || (task?.IsAssignedByBusinessHead && draft.dueDate !== task.DueDate) ? today : undefined;
@@ -560,15 +764,16 @@ export default function TaskSheet({
       <React.Fragment key={key}>
         <tr className={rowBackground}>
           <td className={`${cellClass} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>
-            {isNewRow ? <span className="text-slate-300">+</span> : serial}
+            {isNewRow && !bulkNewRow ? <span className="text-slate-300">+</span> : serial}
           </td>
 
           {showProjectColumn && (
-            <td className={`${cellClass} min-w-[170px]`}>
+            <td className={`${cellClass} min-w-[170px] ${cellError("project")}`}>
               {isNewRow ? (
+                <>
                 <select
                   value={draft.projectId}
-                  onChange={(e) => updateCell(key, task, "projectId", e.target.value)}
+                  onChange={(e) => updateCells(key, task, { projectId: e.target.value, excelProject: "" })}
                   disabled={saving || !ownProjects?.length}
                   aria-label="Project"
                   className={`${cellInputClass} cursor-pointer disabled:cursor-not-allowed ${draft.projectId ? "" : "text-slate-400"}`}
@@ -586,6 +791,12 @@ export default function TaskSheet({
                     </option>
                   ))}
                 </select>
+                {draft.excelProject && !draft.projectId && Array.isArray(ownProjects) && (
+                  <div className="px-2.5 pb-1.5 text-[10px] leading-snug text-slate-500">
+                    Excel project "{draft.excelProject}" left blank: not one of your projects.
+                  </div>
+                )}
+                </>
               ) : (
                 <div className={`${readOnlyClass} ${task.ProjectName ? "" : "text-slate-400"}`}>
                   {task.ProjectName || "—"}
@@ -628,14 +839,14 @@ export default function TaskSheet({
                     : ""
                 }
                 aria-label={isNewRow ? "New task name" : `Task name, row ${serial}`}
-                className={cellInputClass}
+                className={`${cellInputClass} ${cellError("taskName")}`}
               />
             ) : (
               <div className={`${readOnlyClass} ${nested ? "text-slate-500" : ""}`}>{task.TaskName}</div>
             )}
           </td>
 
-          <td className={`${cellClass} w-32 min-w-[110px]`}>
+          <td className={`${cellClass} w-32 min-w-[110px] ${cellError("priority")}`}>
             {editable.details ? (
               <select
                 value={draft.priority}
@@ -644,6 +855,7 @@ export default function TaskSheet({
                 aria-label="Priority"
                 className={`${cellInputClass} text-center cursor-pointer`}
               >
+                {!draft.priority && <option value="">Select...</option>}
                 {TASK_PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             ) : (
@@ -657,7 +869,7 @@ export default function TaskSheet({
             </div>
           </td>
 
-          <td className={`${cellClass} w-40 min-w-[150px]`}>
+          <td className={`${cellClass} w-40 min-w-[150px] ${cellError("dueDate")}`}>
             {editable.details ? (
               <DateInput
                 value={draft.dueDate}
@@ -673,7 +885,7 @@ export default function TaskSheet({
             )}
           </td>
 
-          <td className={`${cellClass} min-w-[210px]`}>
+          <td className={`${cellClass} min-w-[210px] ${cellError("status")}`}>
             <div className="flex items-center gap-1.5">
               {editable.status ? (
                 <select
@@ -683,6 +895,7 @@ export default function TaskSheet({
                   aria-label="Status"
                   className={`${cellInputClass} cursor-pointer`}
                 >
+                  {!draft.status && <option value="">Select...</option>}
                   {/* A task can be marked Completed only after it has been submitted. */}
                   {TASK_STATUSES.filter((s) => !isNewRow || s !== TASK_STATUS.COMPLETED).map((s) => (
                     <option key={s} value={s}>{s}</option>
@@ -738,7 +951,7 @@ export default function TaskSheet({
           </td>
           )}
 
-          <td className={`${cellClass} min-w-[220px]`}>
+          <td className={`${cellClass} min-w-[220px] ${cellError("userRemarks")}`}>
             {editable.userRemarks ? (
               <textarea
                 rows={1}
@@ -756,7 +969,7 @@ export default function TaskSheet({
 
           <td className={`${cellClass} w-28 text-center`}>
             <div className="flex flex-col items-center gap-1.5 px-2 py-2">
-              {canSubmit && (
+              {canSubmit && !bulkNewRow && (
                 <button
                   type="button"
                   onClick={submit}
@@ -764,6 +977,17 @@ export default function TaskSheet({
                   className="w-full cursor-pointer bg-[#2c3e82] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   {saving ? "Saving..." : "Submit"}
+                </button>
+              )}
+              {bulkNewRow && (dirty || newRowKeysFor(employee.UserID).length > blankRows) && (
+                <button
+                  type="button"
+                  onClick={() => removeNewRow(employee.UserID, key)}
+                  disabled={bulkSaving}
+                  title="Remove row"
+                  className="text-[11px] font-semibold text-[#b3403f] hover:underline disabled:opacity-40 cursor-pointer"
+                >
+                  Remove
                 </button>
               )}
               {task?.CanDelete && (
@@ -960,7 +1184,11 @@ export default function TaskSheet({
     );
   };
 
+  const bulkFilledCount =
+    isBulk && addGroup ? newRowKeysFor(addGroup.employee.UserID).filter((key) => isDirty(key, null)).length : 0;
+
   return (
+    <>
     <div className="max-w-full overflow-x-auto border border-[#aeb9cc] bg-white [scrollbar-color:#aeb9cc_#edf1f7] scrollbar-thin">
       <table className="min-w-full border-separate border-spacing-0 text-xs text-[#202522]">
         <thead>
@@ -1008,8 +1236,9 @@ export default function TaskSheet({
                     ? renderGroupRow({ group: item.group, employee, serial: index + 1 })
                     : renderRow({ key: taskKey(item.task), task: item.task, employee, serial: index + 1 }),
                 )}
-                {newKeys.map((key) =>
-                  renderRow({ key, task: null, employee, serial: null }),
+                {newKeys.map((key, index) =>
+                  // bulkSubmit: new rows are numbered on from the last task.
+                  renderRow({ key, task: null, employee, serial: isBulk ? items.length + index + 1 : null }),
                 )}
                 {!showGroupHeaders && canAdd && (
                   <tr>
@@ -1048,5 +1277,34 @@ export default function TaskSheet({
         />
       )}
     </div>
+
+    {isBulk && addGroup && (
+      <div className="mt-4">
+        {bulkError && (
+          <div className="mb-3 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700" role="alert">
+            {bulkError.message}
+            {bulkError.details.length > 0 && (
+              <ul className="mt-2 list-disc pl-5 text-xs font-normal">
+                {bulkError.details.map((detail) => <li key={detail}>{detail}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <span className="text-xs text-slate-500">{bulkFilledCount} new task(s) ready to save</span>
+          <button
+            type="button"
+            onClick={submitAllNewRows}
+            disabled={bulkSaving || bulkFilledCount === 0}
+            className="cursor-pointer bg-[#2c3e82] px-6 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {bulkSaving ? "Saving..." : "Submit"}
+          </button>
+        </div>
+      </div>
+    )}
+    </>
   );
-}
+});
+
+export default TaskSheet;

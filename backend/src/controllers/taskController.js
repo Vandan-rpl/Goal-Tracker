@@ -246,3 +246,47 @@ exports.deleteTask = handle(
     "Delete Task", "Failed to delete task.", 200, "Task deleted successfully.",
     (req) => taskService.deleteTask(req.params.taskId, req.user)
 );
+
+
+/**
+ * Add Several Tasks (My Tasks' single Submit; all saved or none)
+ * POST /api/v1/tasks/bulk   body: { tasks: [{ projectId?, taskName, priority, dueDate, status, userRemarks }] }
+ */
+exports.createTasks = handle(
+    "Create Tasks", "Failed to add tasks.", 201,
+    (result) => `${result.createdCount} task(s) added successfully.`,
+    (req) => taskService.createTasks(req.body, req.user)
+);
+
+/**
+ * Excel template for My Tasks / Assign Task, built for the logged-in user
+ * GET /api/v1/tasks/sheet/template?mode=my|assign
+ */
+exports.downloadImportTemplate = async (req, res) => {
+
+    try {
+
+        const { buffer, fileName } = await taskService.getImportTemplate(req.user, req.query.mode);
+
+        res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        res.setHeader("Content-Disposition", `attachment; filename=${fileName}`);
+
+        return res.send(Buffer.from(buffer));
+
+    } catch (error) {
+
+        return handleError(res, error, "Task Template", "Unable to generate the task template.");
+
+    }
+
+};
+
+/**
+ * Read an uploaded Excel into task rows for the page (saves nothing)
+ * POST /api/v1/tasks/sheet/import?mode=my|assign   multipart field: file
+ */
+exports.importTaskSheet = handle(
+    "Task Import", "Internal server error while reading the task file.", 200,
+    "File read successfully. Nothing has been saved.",
+    (req) => taskService.importTaskSheet(req.user, req.query.mode, req.file)
+);

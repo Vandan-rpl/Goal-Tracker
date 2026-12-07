@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import TaskWorkbookFrame, {
   taskFilterControlClass,
   taskFilterLabelClass,
 } from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
 import DateInput from "../../components/DateInput/DateInput";
+import TaskExcelPanel from "../../components/TaskExcelPanel/TaskExcelPanel";
 import {
   assignTasks,
   getAssignableEmployees,
@@ -22,6 +23,7 @@ import {
 import { worksheetControlClass, worksheetLineAddClass, worksheetLineRemoveClass } from "../../utils/goalWorksheet";
 import { formatDisplayDate } from "../../utils/dateTime";
 import useTasksAccess from "../../hooks/useTasksAccess";
+import { NEW_TASK_STATUSES, findProjectByName, invalidCellClass, taskMatchKey } from "../../utils/taskImport";
 
 // Same grid look as the task sheet (components/TaskSheet).
 const COLUMNS = ["Sr.No.", "Employee", "Project", "Task Name", "Priority", "Created Date", "Due Date", "Status", ""];
@@ -34,20 +36,53 @@ const readOnlyClass = "px-2.5 py-3 text-xs text-[#202522]";
 const INITIAL_ROWS = 3;
 
 let rowCounter = 0;
-const newRow = () => ({ key: `row-${(rowCounter += 1)}`, employeeId: "", projectId: "", taskName: "", priority: "Medium", dueDate: "" });
-const freshRows = () => Array.from({ length: INITIAL_ROWS }, newRow);
+// imported: the row came from an Excel upload (its problems show at once);
+// issues: why an Excel value could not be used (shown while that cell is
+// empty); excelProject: the Excel's project name, kept until the user
+// changes the Project cell so it can be matched again if the Employee is
+// changed. If the employee is not a member, Project is left blank (with a
+// note), which does not block Submit.
+const newRow = (values = {}) => ({
+  key: `row-${(rowCounter += 1)}`,
+  employeeId: "",
+  projectId: "",
+  taskName: "",
+  priority: "Medium",
+  dueDate: "",
+  status: "Not Started",
+  imported: false,
+  issues: {},
+  excelProject: "",
+  ...values,
+});
+const freshRows = () => Array.from({ length: INITIAL_ROWS }, () => newRow());
 
-const isBlank = (row) => !row.employeeId && !row.taskName.trim() && !row.dueDate;
+const isBlank = (row) => !row.imported && !row.employeeId && !row.taskName.trim() && !row.dueDate;
 
-const rowError = (row, today) => {
-  const missing = [
-    !row.employeeId && "Employee",
-    !row.taskName.trim() && "Task Name",
-    !row.dueDate && "Due Date",
-  ].filter(Boolean);
-  if (missing.length > 0) return `${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} required.`;
-  if (row.dueDate < today) return "Due Date cannot be in the past.";
-  return null;
+/**
+ * Problems of a row, by cell ({ employee, project, taskName, priority,
+ * dueDate, status }); empty = OK. Same rules as before (Employee, Task Name
+ * and Due Date required, Due Date not in the past), plus the cells an Excel
+ * upload can leave unusable. `projects` = the employee's projects (null
+ * while loading).
+ */
+const rowFieldErrors = (row, today, projects) => {
+  const errors = {};
+  if (!row.employeeId) errors.employee = row.issues.employee || "Employee is required.";
+  // An Excel project that is not one of the employee's projects is simply
+  // left blank (see the note in the Project cell); only wait while their
+  // projects are still loading.
+  if (row.excelProject && !row.projectId && row.employeeId && !Array.isArray(projects)) {
+    errors.project = "Checking the employee's projects...";
+  }
+  const name = row.taskName.trim();
+  if (!name) errors.taskName = "Task Name is required.";
+  else if (name.length > TASK_NAME_MAX) errors.taskName = `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
+  if (!row.priority) errors.priority = row.issues.priority || "Priority is required.";
+  if (!row.dueDate) errors.dueDate = row.issues.dueDate || "Due Date is required.";
+  else if (row.dueDate < today) errors.dueDate = "Due Date cannot be in the past.";
+  if (!row.status) errors.status = row.issues.status || "Status is required.";
+  return errors;
 };
 
 /**
@@ -69,7 +104,9 @@ const AssignTask = () => {
   const [employees, setEmployees] = useState([]);
   const [employeesLoading, setEmployeesLoading] = useState(true);
   const [rows, setRows] = useState(freshRows);
-  const [rowErrors, setRowErrors] = useState({});
+  // Rows checked by Submit: their problems are shown (an uploaded row's
+  // always are) until fixed.
+  const [checkedKeys, setCheckedKeys] = useState(() => new Set());
   const [error, setError] = useState(null); // { message, details }
   const [success, setSuccess] = useState(null); // { message, warning }
   const [saving, setSaving] = useState(false);
@@ -136,33 +173,53 @@ const AssignTask = () => {
   // Projects per employee (UserID -> list, or null while loading), fetched
   // the first time that employee is picked on any row.
   const [projectsByUser, setProjectsByUser] = useState({});
+  // UserID -> promise of their project list (each employee fetched once).
+  const projectRequests = useRef({});
 
   const loadProjects = (userId) => {
-    if (!userId || userId in projectsByUser) return;
-    setProjectsByUser((current) => ({ ...current, [userId]: null }));
-    getEmployeeProjects(userId)
-      .then((list) => setProjectsByUser((current) => ({ ...current, [userId]: list || [] })))
-      .catch((err) => {
-        setProjectsByUser((current) => ({ ...current, [userId]: [] }));
-        setError({ message: getTaskApiError(err, "Failed to load the employee's projects.").message, details: [] });
-      });
+    if (!userId) return Promise.resolve([]);
+    if (!projectRequests.current[userId]) {
+      setProjectsByUser((current) => ({ ...current, [userId]: null }));
+      projectRequests.current[userId] = getEmployeeProjects(userId)
+        .then((list) => list || [])
+        .catch((err) => {
+          setError({ message: getTaskApiError(err, "Failed to load the employee's projects.").message, details: [] });
+          return [];
+        })
+        .then((list) => {
+          setProjectsByUser((current) => ({ ...current, [userId]: list }));
+          return list;
+        });
+    }
+    return projectRequests.current[userId];
   };
 
   const changeEmployee = (key, employeeId) => {
-    updateRow(key, "employeeId", employeeId);
     // A project belongs to the previous employee; pick again.
-    setRows((current) => current.map((row) => (row.key === key ? { ...row, projectId: "" } : row)));
-    loadProjects(employeeId);
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, employeeId, projectId: "" } : row)));
+    setSuccess(null);
+    // An uploaded row's Excel project is matched again for the new
+    // employee once their projects are known; if they are not a member the
+    // Project cell stays highlighted.
+    loadProjects(employeeId).then((projects) => {
+      setRows((current) =>
+        current.map((row) => {
+          if (row.key !== key || row.employeeId !== employeeId || !row.excelProject || row.projectId) return row;
+          const project = findProjectByName(projects, row.excelProject);
+          return project ? { ...row, projectId: String(project.ProjectID), excelProject: "" } : row;
+        }),
+      );
+    });
   };
 
   const updateRow = (key, field, value) => {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
-    setRowErrors((current) => {
-      if (!current[key]) return current;
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
+    setSuccess(null);
+  };
+
+  // Picking a project (or none) settles an uploaded row's Excel project.
+  const changeProject = (key, projectId) => {
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, projectId, excelProject: "" } : row)));
     setSuccess(null);
   };
 
@@ -170,14 +227,74 @@ const AssignTask = () => {
 
   const removeRow = (key) => {
     setRows((current) => (current.length > 1 ? current.filter((row) => row.key !== key) : current));
-    setRowErrors((current) => {
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
   };
 
   const filledRows = rows.filter((row) => !isBlank(row));
+
+  const errorsOf = (row) => rowFieldErrors(row, today, row.employeeId ? projectsByUser[row.employeeId] : undefined);
+
+  /**
+   * Excel upload: each row becomes a new row below the rows already
+   * filled in (blank rows move to the bottom); nothing is removed or saved.
+   * Rows repeating a Task Name already on the page for the same employee
+   * are skipped. The employees' projects are loaded first so each row's
+   * project can be selected. Returns the summary for the upload box.
+   */
+  const importRows = async (excelRows) => {
+    setError(null);
+    setSuccess(null);
+    // New rows exist only in the current month's sheet.
+    if (!isCurrentMonth) {
+      setFromMonth(currentMonth);
+      setToMonth(currentMonth);
+    }
+
+    const pageNames = new Set(
+      rows
+        .filter((row) => row.employeeId && row.taskName.trim())
+        .map((row) => `${row.employeeId}|${taskMatchKey(row.taskName)}`),
+    );
+    const skipped = [];
+    const kept = excelRows.filter((excelRow) => {
+      if (!excelRow.employeeId || !taskMatchKey(excelRow.taskName)) return true;
+      if (pageNames.has(`${excelRow.employeeId}|${taskMatchKey(excelRow.taskName)}`)) {
+        skipped.push({ rowNumber: excelRow.rowNumber, reason: "same task is already on the page for this employee" });
+        return false;
+      }
+      return true;
+    });
+
+    const employeeIds = [...new Set(kept.map((excelRow) => excelRow.employeeId).filter(Boolean))];
+    const projectLists = Object.fromEntries(
+      await Promise.all(employeeIds.map(async (userId) => [userId, await loadProjects(userId)])),
+    );
+
+    const imported = kept.map((excelRow) => {
+      const project = excelRow.employeeId ? findProjectByName(projectLists[excelRow.employeeId], excelRow.project) : null;
+      return newRow({
+        employeeId: excelRow.employeeId || "",
+        projectId: project ? String(project.ProjectID) : "",
+        excelProject: project ? "" : excelRow.project || "",
+        taskName: excelRow.taskName || "",
+        priority: excelRow.priority || "",
+        dueDate: excelRow.dueDate || "",
+        status: excelRow.status || "",
+        imported: true,
+        issues: excelRow.issues || {},
+      });
+    });
+
+    setRows((current) => [
+      ...current.filter((row) => !isBlank(row)),
+      ...imported,
+      ...current.filter((row) => isBlank(row)),
+    ]);
+
+    const problems = imported.filter(
+      (row) => Object.keys(rowFieldErrors(row, today, row.employeeId ? projectLists[row.employeeId] : undefined)).length > 0,
+    ).length;
+    return { loaded: imported.length, skipped, problems };
+  };
 
   const handleSubmit = async () => {
     setError(null);
@@ -188,13 +305,8 @@ const AssignTask = () => {
       return;
     }
 
-    const errors = {};
-    filledRows.forEach((row) => {
-      const message = rowError(row, today);
-      if (message) errors[row.key] = message;
-    });
-    setRowErrors(errors);
-    if (Object.keys(errors).length > 0) {
+    setCheckedKeys((current) => new Set([...current, ...filledRows.map((row) => row.key)]));
+    if (filledRows.some((row) => Object.keys(errorsOf(row)).length > 0)) {
       setError({ message: "Please fix the highlighted rows.", details: [] });
       return;
     }
@@ -208,6 +320,7 @@ const AssignTask = () => {
           taskName: row.taskName.trim(),
           priority: row.priority,
           dueDate: row.dueDate,
+          status: row.status || "Not Started",
         })),
       );
       const people = new Set(filledRows.map((row) => row.employeeId)).size;
@@ -216,7 +329,7 @@ const AssignTask = () => {
         warning: result.mailWarning,
       });
       setRows(freshRows());
-      setRowErrors({});
+      setCheckedKeys(new Set());
       reloadSaved();
     } catch (err) {
       const apiError = getTaskApiError(err, "Failed to assign tasks.");
@@ -279,7 +392,7 @@ const AssignTask = () => {
           </div>
         </div>
       }
-      footer={`Tasks assigned in the selected months are listed first. New tasks can be added only when the range ends in the current month. Rows left completely blank are skipped. Status and User's Remarks are updated by the employee. Assigned tasks cannot be edited; add remarks or delete them in ${isBusinessHead ? "All Tasks" : "Team Tasks"}.`}
+      footer={`Tasks assigned in the selected months are listed first. New tasks can be added only when the range ends in the current month; Upload Excel fills rows from a file (nothing is saved until Submit). Rows left completely blank are skipped. Status sets the task's starting status (blank = Not Started); after that, Status and User's Remarks are updated by the employee. Assigned tasks cannot be edited; add remarks or delete them in ${isBusinessHead ? "All Tasks" : "Team Tasks"}.`}
     >
       {error && (
         <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700" role="alert">
@@ -297,6 +410,8 @@ const AssignTask = () => {
           {success.warning && <p className="mt-1 text-xs font-normal text-amber-800">{success.warning}</p>}
         </div>
       )}
+
+      <TaskExcelPanel mode="assign" onRows={importRows} />
 
       <div className="max-w-full overflow-x-auto border border-[#aeb9cc] bg-white [scrollbar-color:#aeb9cc_#edf1f7] scrollbar-thin">
         <table className="min-w-full border-separate border-spacing-0 text-xs text-[#202522]">
@@ -361,13 +476,16 @@ const AssignTask = () => {
             ))}
             {isCurrentMonth && rows.map((row, index) => {
               const serial = savedTasks.length + index + 1;
-              const message = rowErrors[row.key];
+              const showErrors = row.imported || checkedKeys.has(row.key);
+              const fieldErrors = showErrors && !isBlank(row) ? errorsOf(row) : {};
+              const message = Object.values(fieldErrors).join(" ");
+              const cellError = (field) => (fieldErrors[field] ? invalidCellClass : "");
               return (
                 <React.Fragment key={row.key}>
                   <tr className={message ? "bg-red-50/40" : "bg-white"}>
                     <td className={`${cellClass} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>{serial}</td>
 
-                    <td className={`${cellClass} min-w-[240px]`}>
+                    <td className={`${cellClass} min-w-[240px] ${cellError("employee")}`}>
                       <select
                         value={row.employeeId}
                         onChange={(e) => changeEmployee(row.key, e.target.value)}
@@ -382,7 +500,7 @@ const AssignTask = () => {
                       </select>
                     </td>
 
-                    <td className={`${cellClass} min-w-[180px]`}>
+                    <td className={`${cellClass} min-w-[180px] ${cellError("project")}`}>
                       {(() => {
                         const projects = row.employeeId ? projectsByUser[row.employeeId] : undefined;
                         const loadingProjects = Boolean(row.employeeId) && projects === null;
@@ -394,9 +512,10 @@ const AssignTask = () => {
                               ? "Select project (optional)"
                               : "Not in any project";
                         return (
+                          <>
                           <select
                             value={row.projectId}
-                            onChange={(e) => updateRow(row.key, "projectId", e.target.value)}
+                            onChange={(e) => changeProject(row.key, e.target.value)}
                             disabled={saving || !row.employeeId || loadingProjects || !projects?.length}
                             aria-label={`Project, row ${serial}`}
                             className={`${cellInputClass} cursor-pointer disabled:cursor-not-allowed ${row.projectId ? "" : "text-slate-400"}`}
@@ -408,11 +527,17 @@ const AssignTask = () => {
                               </option>
                             ))}
                           </select>
+                          {row.excelProject && !row.projectId && row.employeeId && Array.isArray(projects) && (
+                            <div className="px-2.5 pb-1.5 text-[10px] leading-snug text-slate-500">
+                              Excel project "{row.excelProject}" left blank: not one of this employee's projects.
+                            </div>
+                          )}
+                          </>
                         );
                       })()}
                     </td>
 
-                    <td className={`${cellClass} min-w-[260px]`}>
+                    <td className={`${cellClass} min-w-[260px] ${cellError("taskName")}`}>
                       <input
                         type="text"
                         value={row.taskName}
@@ -425,7 +550,7 @@ const AssignTask = () => {
                       />
                     </td>
 
-                    <td className={`${cellClass} w-32 min-w-[110px]`}>
+                    <td className={`${cellClass} w-32 min-w-[110px] ${cellError("priority")}`}>
                       <select
                         value={row.priority}
                         onChange={(e) => updateRow(row.key, "priority", e.target.value)}
@@ -433,6 +558,7 @@ const AssignTask = () => {
                         aria-label={`Priority, row ${serial}`}
                         className={`${cellInputClass} text-center cursor-pointer`}
                       >
+                        {!row.priority && <option value="">Select...</option>}
                         {TASK_PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
                       </select>
                     </td>
@@ -441,7 +567,7 @@ const AssignTask = () => {
                       <div className={`${readOnlyClass} text-center text-slate-500`}>{formatDisplayDate(today)}</div>
                     </td>
 
-                    <td className={`${cellClass} w-40 min-w-[150px]`}>
+                    <td className={`${cellClass} w-40 min-w-[150px] ${cellError("dueDate")}`}>
                       <DateInput
                         value={row.dueDate}
                         min={today}
@@ -452,8 +578,17 @@ const AssignTask = () => {
                       />
                     </td>
 
-                    <td className={`${cellClass} min-w-[150px]`}>
-                      <div className={`${readOnlyClass} text-slate-400`}>Not Started</div>
+                    <td className={`${cellClass} min-w-[150px] ${cellError("status")}`}>
+                      <select
+                        value={row.status}
+                        onChange={(e) => updateRow(row.key, "status", e.target.value)}
+                        disabled={saving}
+                        aria-label={`Status, row ${serial}`}
+                        className={`${cellInputClass} cursor-pointer`}
+                      >
+                        {!row.status && <option value="">Select...</option>}
+                        {NEW_TASK_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
                     </td>
 
                     <td className={`${cellClass} w-10`}>

@@ -246,6 +246,39 @@ const listUserProjects = async (db, userId) => {
 const listAssignableProjects = listUserProjects;
 
 /**
+ * Active projects with at least one of the users as an active member, by
+ * name (Assign Task Excel template's Project list: every project the
+ * assigner could pick for one of their assignable employees). Ids are sent
+ * in chunks to stay under SQL Server's parameter limit.
+ */
+const listProjectsOfUsers = async (db, userIds) => {
+    const ids = [...new Set(userIds.filter((id) => Number.isInteger(id) && id > 0))];
+    const projects = new Map();
+
+    for (let start = 0; start < ids.length; start += 1000) {
+        const chunk = ids.slice(start, start + 1000);
+        const request = db.request();
+        const idParams = chunk.map((id, index) => {
+            request.input(`UserID${index}`, sql.Int, id);
+            return `@UserID${index}`;
+        });
+
+        const result = await request.query(`
+            SELECT DISTINCT p.ProjectID, p.ProjectName
+            FROM dbo.ProjectMembers pm
+            INNER JOIN dbo.Projects p
+                ON p.ProjectID = pm.ProjectID
+            WHERE pm.IsActive = 1
+              AND p.IsActive = 1
+              AND pm.UserID IN (${idParams.join(", ")});
+        `);
+        result.recordset.forEach((project) => projects.set(project.ProjectID, project));
+    }
+
+    return [...projects.values()].sort((a, b) => a.ProjectName.localeCompare(b.ProjectName));
+};
+
+/**
  * Number of active projects (CFO Reports' Total Projects card). With a
  * departmentId, only projects with an active member in that department
  * (the creator counts only if they are a member).
@@ -613,6 +646,7 @@ module.exports = {
     isActiveMember,
     listUserProjects,
     listAssignableProjects,
+    listProjectsOfUsers,
     countActiveProjects,
     hasActiveProjects,
     addMember,

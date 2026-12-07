@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import TaskSheet from "../../components/TaskSheet/TaskSheet";
+import TaskExcelPanel from "../../components/TaskExcelPanel/TaskExcelPanel";
 import TaskWorkbookFrame, {
   taskFilterControlClass as selectClass,
   taskFilterLabelClass as filterLabelClass,
@@ -28,7 +29,9 @@ const ME = { UserID: "me", FullName: "Me" };
  * those months, in the order they were added, so yesterday's and older
  * tasks stay visible. Blank rows to add new tasks follow when the range ends
  * in the current month; on the 1st of a month the default view starts
- * empty. Submit per row (see TaskSheet, mode "own"). Tasks not yet seen
+ * empty. New rows (typed, or filled from Excel with Upload Excel) are saved
+ * together by the Submit below the sheet; changes to existing tasks keep
+ * their per-row Submit (see TaskSheet, mode "own", bulkSubmit). Tasks not yet seen
  * (new assignments and CFO remarks) are highlighted as New on this visit and
  * marked seen, which clears the Tasks badge.
  */
@@ -71,6 +74,28 @@ const MyTasks = () => {
   }, []);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+
+  // Excel upload: rows go into the sheet's new rows, which exist only in
+  // the current month's sheet. From another month the view first moves to
+  // the current month; the rows are added once the sheet shows it.
+  const sheetRef = useRef(null);
+  const pendingImport = useRef(null);
+
+  const importRows = (rows) => {
+    if (isCurrentMonth && !loading && sheetRef.current) return sheetRef.current.addImportedRows(rows);
+    return new Promise((resolve) => {
+      pendingImport.current = { rows, resolve };
+      setFromMonth(currentMonth);
+      setToMonth(currentMonth);
+    });
+  };
+
+  useEffect(() => {
+    if (!pendingImport.current || !isCurrentMonth || loading || !sheetRef.current) return;
+    const { rows, resolve } = pendingImport.current;
+    pendingImport.current = null;
+    resolve(sheetRef.current.addImportedRows(rows));
+  });
 
   useEffect(() => {
     let ignore = false;
@@ -120,7 +145,7 @@ const MyTasks = () => {
       barSubtitle="My tasks"
       badge="MY TASKS"
       title="My Tasks"
-      description="Type a new task in a blank row and press Submit on that row."
+      description="Type new tasks in the blank rows (or fill them with Upload Excel), then press Submit below the sheet to save them all."
       actions={
         !loading && (
           <div className="flex items-center gap-4 text-sm">
@@ -244,6 +269,7 @@ const MyTasks = () => {
       {error && (
         <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>
       )}
+      <TaskExcelPanel mode="my" onRows={importRows} />
       {loading ? (
         <p className="border border-[#aeb9cc] px-4 py-8 text-center text-sm text-slate-500">Loading your tasks...</p>
       ) : !isCurrentMonth && tasks.length === 0 ? (
@@ -252,6 +278,8 @@ const MyTasks = () => {
         </p>
       ) : (
         <TaskSheet
+          ref={sheetRef}
+          bulkSubmit
           mode="own"
           groups={[{ employee: ME, tasks, canAdd: isCurrentMonth }]}
           blankRows={3}
