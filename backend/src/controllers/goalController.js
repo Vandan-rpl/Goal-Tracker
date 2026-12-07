@@ -7,6 +7,12 @@ const { sendGoalMail } = require("../services/goalMailService");
 const { GoalMailEvent, getGoalStatusLabel } = require("../constants/goalConstants");
 const { validateSmartGoal } = require("../utils/smartGoalValidator");
 const {
+  GoalImportError,
+  buildGoalImportTemplate,
+  parseGoalImportFile,
+  matchKey: goalImportMatchKey,
+} = require("../utils/goalImportParser");
+const {
   calculateQuarterAllocationAndAchievement,
 } = require("../utils/quarterPerformance");
 const {
@@ -2574,6 +2580,117 @@ const getGoalSheet = async (req, res) => {
   }
 };
 
+// Add Goal Excel template: the 5 upload columns. Available at any time (not
+// only in the goal-entry window) so users can prepare goals offline.
+const downloadGoalSheetTemplate = async (req, res) => {
+  try {
+    const buffer = await buildGoalImportTemplate();
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader(
+      "Content-Disposition",
+      "attachment; filename=Goal_Upload_Template.xlsx",
+    );
+    return res.send(Buffer.from(buffer));
+  } catch (error) {
+    console.error("Goal Template Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to generate the goal template.",
+    });
+  }
+};
+
+// Add Goal Excel upload: reads the file and returns its rows for the Add
+// Goal grid. Saves nothing. Rows whose Goal Description repeats an earlier
+// row of the file, or a goal already submitted for the quarter, are skipped
+// here; the page skips rows that repeat a grid row and applies the goal limit.
+const importGoalSheet = async (req, res) => {
+  const userId = req.user?.UserID || req.user?.userId;
+
+  const entryQuarter = resolveGoalEntryQuarter(req.query?.quarter);
+  if (!entryQuarter.bounds) {
+    return res.status(entryQuarter.status).json({
+      success: false,
+      message: entryQuarter.message,
+    });
+  }
+  if (!req.file?.buffer) {
+    return res.status(400).json({
+      success: false,
+      message: "Choose an .xlsx file to upload.",
+    });
+  }
+
+  let parsedRows;
+  try {
+    parsedRows = await parseGoalImportFile(req.file.buffer);
+  } catch (error) {
+    if (error instanceof GoalImportError) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    console.error("Goal Import Parse Error:", error);
+    return res.status(400).json({
+      success: false,
+      message: "The file could not be read. Upload a valid .xlsx file.",
+    });
+  }
+
+  try {
+    const pool = await poolPromise;
+    const result = await pool
+      .request()
+      .input("UserID", sql.Int, userId)
+      .input("Quarter", sql.VarChar, entryQuarter.bounds.label).query(`
+        SELECT GoalTitle
+        FROM dbo.Goals
+        WHERE UserID = @UserID
+          AND Quarter = @Quarter
+          AND GoalStatus NOT IN ('Draft', 'Rejected', 'Cancelled')
+      `);
+    const submittedTitles = new Set(
+      result.recordset.map((goal) => goalImportMatchKey(goal.GoalTitle)),
+    );
+
+    const seenTitles = new Map(); // title key -> first Excel row number
+    const rows = [];
+    const skipped = [];
+    parsedRows.forEach((row) => {
+      const titleKey = goalImportMatchKey(row.GoalTitle);
+      if (titleKey && submittedTitles.has(titleKey)) {
+        skipped.push({
+          rowNumber: row.rowNumber,
+          reason: `goal already submitted for ${entryQuarter.bounds.label}`,
+        });
+        return;
+      }
+      if (titleKey && seenTitles.has(titleKey)) {
+        skipped.push({
+          rowNumber: row.rowNumber,
+          reason: `same goal as row ${seenTitles.get(titleKey)} of the file`,
+        });
+        return;
+      }
+      if (titleKey) seenTitles.set(titleKey, row.rowNumber);
+      rows.push(row);
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "File read successfully. Nothing has been saved.",
+      data: { quarter: entryQuarter.bounds.label, rows, skipped },
+    });
+  } catch (error) {
+    console.error("Goal Import Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error while reading the goal file.",
+    });
+  }
+};
+
 // 7. Save the whole Add Goal sheet as Draft or Submitted, all or nothing.
 const saveGoalSheet = async (req, res) => {
   const userId = req.user?.UserID || req.user?.userId;
@@ -4599,6 +4716,8 @@ module.exports = {
   createGoal,
   getGoalSheet,
   saveGoalSheet,
+  downloadGoalSheetTemplate,
+  importGoalSheet,
   updateGoal,
   deleteGoal,
   changeGoalStatus,

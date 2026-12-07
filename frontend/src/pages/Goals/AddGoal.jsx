@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import api from "../../services/api";
 import {
@@ -8,6 +8,7 @@ import {
 } from "../../utils/fiscalQuarter";
 import { getSubGoalError } from "../../utils/subGoals";
 import {
+  GOAL_PRIORITIES,
   GOAL_SHEET_FIELDS,
   createGoalRow,
   formatDateForDisplay,
@@ -33,6 +34,47 @@ const formatHundredths = (hundredths) => (hundredths / 100).toFixed(2);
 const getTitledSubGoals = (row) =>
   row.SubGoals.filter((subGoal) => subGoal.SubGoalTitle.trim());
 
+// Excel upload: the 5 columns of the template / user's own file.
+const EXCEL_COLUMNS = [
+  "Goal Description",
+  "Priority",
+  "Weightage (%)",
+  "Start Date",
+  "End Date",
+];
+const IMPORTED_FIELDS = ["GoalTitle", "Priority", "Weightage", "StartDate", "Timeline"];
+
+// Duplicate key for Goal Descriptions: trimmed, spaces collapsed, case ignored.
+const goalTitleKey = (title) =>
+  String(title ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+// An unsaved row with nothing entered (the sheet's starting row). An Excel
+// upload replaces it instead of leaving an empty row that blocks Save.
+const isBlankNewRow = (row) =>
+  !row.GoalID &&
+  !row.GoalTitle.trim() &&
+  row.Weightage === "" &&
+  !row.StartDate.trim() &&
+  !row.Timeline.trim() &&
+  !row.SubGoals.some(
+    (subGoal) => subGoal.SubGoalTitle.trim() || subGoal.Weightage !== "",
+  ) &&
+  !row.JointAccountabilities.some((accountability) => accountability.UserID);
+
+// "Rows 3, 5–7" from [3, 5, 6, 7].
+const formatRowNumbers = (numbers) => {
+  const ranges = [];
+  numbers.forEach((number) => {
+    const last = ranges[ranges.length - 1];
+    if (last && number === last[1] + 1) last[1] = number;
+    else ranges.push([number, number]);
+  });
+  const text = ranges
+    .map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`))
+    .join(", ");
+  return `${numbers.length === 1 ? "Row" : "Rows"} ${text}`;
+};
+
 // Client-side checks for one row; the server repeats them (plus the SMART
 // criteria on Submit).
 const getRowErrors = (row, quarterRange) => {
@@ -40,6 +82,10 @@ const getRowErrors = (row, quarterRange) => {
 
   if (!row.GoalTitle.trim()) {
     errors.GoalTitle = "Goal Description is required.";
+  }
+  // Only an Excel row with an unrecognised Priority can be blank.
+  if (!row.Priority) {
+    errors.Priority = "Priority is required.";
   }
 
   const weightage = Number(row.Weightage);
@@ -127,6 +173,12 @@ const AddGoal = () => {
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(null);
   const [removingKey, setRemovingKey] = useState(null);
+  // Excel upload / template download.
+  const fileInputRef = useRef(null);
+  const [importing, setImporting] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
+  // { loaded, duplicates: [{ rowNumber, reason }], overLimit: [rowNumber] }
+  const [importReport, setImportReport] = useState(null);
 
   useEffect(() => {
     let ignore = false;
@@ -195,6 +247,7 @@ const AddGoal = () => {
     setAttempted(false);
     setError("");
     setSuccess("");
+    setImportReport(null);
     setSelectedQuarter(quarter);
   };
 
@@ -311,6 +364,120 @@ const AddGoal = () => {
     });
   };
 
+  const downloadTemplate = async () => {
+    setDownloadingTemplate(true);
+    try {
+      const response = await api.get("/goals/sheet/template", {
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(
+        new Blob([response.data], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", "Goal_Upload_Template.xlsx");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Goal template download failed", err);
+      setError("Unable to download the goal template. Try again.");
+    } finally {
+      setDownloadingTemplate(false);
+    }
+  };
+
+  // Excel rows become new, unsaved grid rows below the existing ones.
+  // Nothing is saved; the grid's validation and Save Draft / Submit apply.
+  const importExcel = async (file) => {
+    setError("");
+    setSuccess("");
+    setImportReport(null);
+
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      setError("Only .xlsx files can be uploaded.");
+      return;
+    }
+
+    setImporting(true);
+    let data;
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await api.post("/goals/sheet/import", formData, {
+        params: { quarter: entryQuarterRange.quarter },
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      data = response.data?.data || {};
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Unable to read the Excel file. No goals were loaded.",
+      );
+      return;
+    } finally {
+      setImporting(false);
+    }
+
+    // The server already skipped repeats within the file and goals already
+    // submitted for the quarter; here, repeats of grid rows and the limit.
+    const keptRows = rows.filter((row) => !isBlankNewRow(row));
+    const gridTitles = new Set(
+      keptRows.map((row) => goalTitleKey(row.GoalTitle)).filter(Boolean),
+    );
+    const duplicates = (data.skipped || []).map((skip) => ({
+      rowNumber: skip.rowNumber,
+      reason: skip.reason,
+    }));
+    const overLimit = [];
+    const newRows = [];
+
+    (data.rows || []).forEach((excelRow) => {
+      const titleKey = goalTitleKey(excelRow.GoalTitle);
+      if (titleKey && gridTitles.has(titleKey)) {
+        duplicates.push({
+          rowNumber: excelRow.rowNumber,
+          reason: "goal already exists in the sheet",
+        });
+        return;
+      }
+      if (keptRows.length + newRows.length >= maxGoals) {
+        overLimit.push(excelRow.rowNumber);
+        return;
+      }
+      if (titleKey) gridTitles.add(titleKey);
+      newRows.push({
+        ...createGoalRow(),
+        GoalTitle: excelRow.GoalTitle ?? "",
+        Priority: excelRow.Priority ?? "",
+        Weightage: excelRow.Weightage ?? "",
+        StartDate: excelRow.StartDate ?? "",
+        Timeline: excelRow.Timeline ?? "",
+        // Show any problem cells straight away.
+        touched: Object.fromEntries(IMPORTED_FIELDS.map((field) => [field, true])),
+      });
+    });
+
+    duplicates.sort((a, b) => a.rowNumber - b.rowNumber);
+
+    if (newRows.length > 0) {
+      const removedKeys = rows
+        .filter((row) => !keptRows.includes(row))
+        .map((row) => row.key);
+      setRows([...keptRows, ...newRows]);
+      setServerErrors((previous) => {
+        const next = { ...previous };
+        removedKeys.forEach((key) => delete next[key]);
+        return next;
+      });
+      setDirty(true);
+    }
+    setImportReport({ loaded: newRows.length, duplicates, overLimit });
+  };
+
   const buildGoalPayload = (row) => {
     const selectedJointAccountabilities = [
       ...new Map(
@@ -414,6 +581,7 @@ const AddGoal = () => {
       setServerErrors({});
       setAttempted(false);
       setDirty(false);
+      setImportReport(null);
       setSuccess(response.data?.message || "Goals saved as draft.");
     } catch (err) {
       // Row errors come back as { errors: { rows: [ { Field: msg } | null ] } },
@@ -436,6 +604,15 @@ const AddGoal = () => {
       setSaving(null);
     }
   };
+
+  // Upload only while goals can be added to this sheet; the template is
+  // available at any time.
+  const uploadDisabled =
+    !entryOpen ||
+    quarterFull ||
+    sheetUnavailable ||
+    Boolean(saving) ||
+    importing;
 
   const submitHint = sheetUnavailable
     ? ""
@@ -602,6 +779,117 @@ const AddGoal = () => {
               </div>
             )}
 
+            {/* Excel: template any time; upload fills the grid below. */}
+            <div className="mb-6 border border-[#cbd4e2] bg-[#f8fafc] p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">
+                    Prepared your goals in Excel?
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Upload the file to fill the worksheet below. Nothing is
+                    saved until you click Save as Draft or Submit Goals.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={downloadTemplate}
+                    disabled={downloadingTemplate}
+                    className="inline-flex cursor-pointer items-center gap-1.5 border border-blue-200 bg-white px-3.5 py-2 text-sm font-semibold text-[#2c3e82] transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {downloadingTemplate ? "Downloading..." : "Download Template"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadDisabled}
+                    title={
+                      entryOpen
+                        ? undefined
+                        : "Excel upload is available only while the goal-entry window is open."
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 bg-[#2c3e82] px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {importing ? "Reading file..." : "Upload Excel"}
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) importExcel(file);
+                    }}
+                  />
+                </div>
+              </div>
+
+              <details className="mt-3 text-xs text-slate-600">
+                <summary className="cursor-pointer font-semibold text-[#2c3e82]">
+                  Excel format
+                </summary>
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <li>
+                    .xlsx file. Only the first sheet is read, and the first row
+                    must be the header row.
+                  </li>
+                  <li>
+                    Columns (all required, any order; other columns are
+                    ignored):{" "}
+                    {EXCEL_COLUMNS.map((column, index) => (
+                      <span key={column}>
+                        {index > 0 && ", "}
+                        <strong>{column}</strong>
+                      </span>
+                    ))}
+                    .
+                  </li>
+                  <li>Priority: {GOAL_PRIORITIES.join(", ")}.</li>
+                  <li>
+                    Weightage: a number, e.g. 20 for 20%. The header can be
+                    just "Weightage"; symbols in headers are ignored.
+                  </li>
+                  <li>Start Date and End Date: DD-MM-YYYY.</li>
+                  <li>
+                    One goal per row. Sub-goals and joint accountability are
+                    added in the worksheet after upload.
+                  </li>
+                  <li>
+                    Tip: use <strong>Download Template</strong> to start with
+                    the right columns.
+                  </li>
+                </ul>
+              </details>
+
+              {importReport && (
+                <div
+                  className={`mt-3 border p-3 text-sm ${
+                    importReport.loaded > 0
+                      ? "border-green-200 bg-green-50 text-green-800"
+                      : "border-amber-200 bg-amber-50 text-amber-900"
+                  }`}
+                  role="status"
+                >
+                  <p className="font-semibold">
+                    {importReport.loaded} {importReport.loaded === 1 ? "row" : "rows"} loaded
+                    · {importReport.duplicates.length} skipped as duplicates
+                    · {importReport.overLimit.length} skipped (goal limit)
+                  </p>
+                  <p className="mt-1 text-xs">
+                    {importReport.loaded > 0
+                      ? "Review the new rows and fix any highlighted cells, add sub-goals or joint accountability if needed, then Save as Draft or Submit Goals."
+                      : "No rows were added to the worksheet."}
+                    {(importReport.duplicates.length > 0 ||
+                      importReport.overLimit.length > 0) &&
+                      " Skipped rows are listed below the worksheet."}
+                  </p>
+                </div>
+              )}
+            </div>
+
             <form
               hidden={!entryOpen || quarterFull}
               noValidate
@@ -668,6 +956,32 @@ const AddGoal = () => {
                   />
                 ))}
               </GoalWorksheet>
+
+              {importReport &&
+                (importReport.duplicates.length > 0 ||
+                  importReport.overLimit.length > 0) && (
+                  <div
+                    className="border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900"
+                    role="status"
+                  >
+                    <p className="font-semibold">Excel rows not loaded</p>
+                    <ul className="mt-1 list-disc pl-5">
+                      {importReport.duplicates.map((skip) => (
+                        <li key={`dup-${skip.rowNumber}`}>
+                          Row {skip.rowNumber} skipped: {skip.reason}.
+                        </li>
+                      ))}
+                      {importReport.overLimit.length > 0 && (
+                        <li>
+                          Only {MAX_GOALS_PER_QUARTER} goals allowed per
+                          quarter. {formatRowNumbers(importReport.overLimit)}{" "}
+                          {importReport.overLimit.length === 1 ? "was" : "were"}{" "}
+                          not loaded.
+                        </li>
+                      )}
+                    </ul>
+                  </div>
+                )}
 
               <div
                 className="border border-[#cbd4e2] bg-blue-50/50 px-3 py-2.5 text-xs leading-relaxed text-[#2c3e82]"

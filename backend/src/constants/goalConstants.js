@@ -8,6 +8,10 @@
 // number = more senior, so level <= 303). See utils/goalAccess.js.
 const GOAL_TRACKER_MAX_GRADE = 303;
 
+// Goal Priority values, same as the Add Goal form's Priority dropdown
+// (frontend utils/goalWorksheet.js GOAL_PRIORITIES).
+const GOAL_PRIORITIES = Object.freeze(["Low", "Medium", "High"]);
+
 // Goal email events. Recipient, subject and body text for each live in
 // GOAL_MAIL_EVENTS (services/goalMailService.js).
 const GoalMailEvent = Object.freeze({
@@ -77,6 +81,7 @@ const getGoalStatusLabel = (status) =>
 
 module.exports = {
   GOAL_TRACKER_MAX_GRADE,
+  GOAL_PRIORITIES,
   GoalMailEvent,
   getGoalStatusLabel,
   GoalWindow,

@@ -13,6 +13,8 @@ const {
     createGoal, 
     getGoalSheet,
     saveGoalSheet,
+    downloadGoalSheetTemplate,
+    importGoalSheet,
     updateGoal,
     deleteGoal,
     changeGoalStatus,
@@ -30,6 +32,7 @@ const {
 
 const { verifyToken } = require('../middleware/authMiddleware');
 const { requireGoalAccess } = require('../middleware/goalAccessMiddleware');
+const goalImportUpload = require('../middleware/goalImportUpload');
 
 router.use(verifyToken, requireGoalAccess);
 
@@ -44,6 +47,10 @@ router.get('/dashboard/quarter-details', getQuarterGoalDetails);
 // together. Keep above the '/:id' routes.
 router.get('/sheet', getGoalSheet);
 router.put('/sheet', saveGoalSheet);
+// Add Goal Excel: template (any time) and upload (read only; fills the grid,
+// saves nothing; goal-entry window only).
+router.get('/sheet/template', downloadGoalSheetTemplate);
+router.post('/sheet/import', goalImportUpload, importGoalSheet);
 
 // Goal Management header: Add Goal availability, and the Add Goal page's
 // pending (overdue / will be brought forward) goals. Keep above the '/:id'

@@ -7,6 +7,7 @@ import {
 import {
   createJointAccountability,
   createSubGoal,
+  GOAL_PRIORITIES,
   formatDateForDisplay,
   parseDateInput,
   worksheetControlClass,
@@ -317,9 +318,17 @@ const GoalSheetRow = ({
             value={row.Priority}
             onChange={handleCellChange}
           >
-            <option value="Low">Low</option>
-            <option value="Medium">Medium</option>
-            <option value="High">High</option>
+            {/* Blank only for an Excel row whose Priority was not recognised. */}
+            {!row.Priority && (
+              <option value="" disabled>
+                Select priority
+              </option>
+            )}
+            {GOAL_PRIORITIES.map((priority) => (
+              <option key={priority} value={priority}>
+                {priority}
+              </option>
+            ))}
           </select>
         ) : (
           <input

@@ -15,6 +15,9 @@ export const worksheetLineRemoveClass =
 export const worksheetLineAddClass =
   "inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#2c3e82] hover:underline disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline";
 
+// Priority dropdown values (backend constants/goalConstants.js GOAL_PRIORITIES).
+export const GOAL_PRIORITIES = ["Low", "Medium", "High"];
+
 // Every goal field a worksheet row can edit. Pass a subset as a row's
 // editableFields to show the rest read-only.
 export const GOAL_SHEET_FIELDS = [
