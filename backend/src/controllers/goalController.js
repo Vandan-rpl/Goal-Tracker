@@ -1055,16 +1055,13 @@ const getJointAccountabilityUsers = async (req, res) => {
 
   try {
     const pool = await poolPromise;
+    // Every active user (any department), except the goal owner.
     const result = await pool.request().input("UserID", sql.Int, userId).query(`
-        SELECT colleague.UserID, colleague.FirstName, colleague.LastName,
-               colleague.Designation
-        FROM dbo.Users owner
-        INNER JOIN dbo.Users colleague
-          ON colleague.DepartmentID = owner.DepartmentID
-        WHERE owner.UserID = @UserID
-          AND colleague.UserID <> @UserID
-          AND colleague.IsActive = 1
-        ORDER BY colleague.FirstName, colleague.LastName
+        SELECT u.UserID, u.FirstName, u.LastName, u.Designation
+        FROM dbo.Users u
+        WHERE u.UserID <> @UserID
+          AND u.IsActive = 1
+        ORDER BY u.FirstName, u.LastName
       `);
 
     return res.status(200).json({ success: true, data: result.recordset });
@@ -1072,7 +1069,7 @@ const getJointAccountabilityUsers = async (req, res) => {
     console.error("Get Joint Accountability Users Error:", error);
     return res.status(500).json({
       success: false,
-      message: "Unable to load department users.",
+      message: "Unable to load users.",
       errors: error.message,
     });
   }

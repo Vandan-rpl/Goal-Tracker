@@ -257,7 +257,7 @@ const AddGoal = () => {
         const response = await api.get("/goals/joint-accountability-users");
         setJointAccountabilityUsers(response.data?.data || []);
       } catch (err) {
-        console.error("Failed to load department users", err);
+        console.error("Failed to load joint accountability users", err);
       } finally {
         setJointAccountabilityUsersLoading(false);
       }
