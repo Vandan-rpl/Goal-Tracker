@@ -23,12 +23,12 @@ const { goalAccessSql } = require("../utils/goalAccess");
  * Emails people about the goal windows (last month of each quarter, see
  * utils/fiscalQuarter.js), e.g. for Jan-Mar goals:
  *   Add Goal 1-7 Dec            -> every active user except Admin
- *   Manager/HOD approval 8-15   -> every active user with team members
+ *   Manager/HOD approval 1-15   -> every active user with team members
  *                                  (Reporting Manager or HOD of someone),
  *                                  except the CFO and Admin
- *   CFO approval 16-31          -> every active CFO (Business Head)
- * Each gets one email the day before the window opens (30 Nov, 7 Dec,
- * 15 Dec) and one 2 days before it closes (5 Dec, 13 Dec, 29 Dec).
+ *   CFO approval 1-31           -> every active CFO (Business Head)
+ * All three open on day 1, so each gets one email the day before (30 Nov)
+ * and one 2 days before its window closes (5 Dec, 13 Dec, 29 Dec).
  *
  * Runs once a day on a cron schedule and once at server start. Each email
  * also creates an in-app notification; that row is how a reminder is sent

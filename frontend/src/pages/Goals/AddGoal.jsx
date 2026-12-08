@@ -21,7 +21,7 @@ import GoalSheetRow, {
 import PendingGoalsSection from "./PendingGoalsSection";
 import { formatDisplayDate } from "../../utils/dateTime";
 
-const MAX_GOALS_PER_QUARTER = 8;
+const MAX_GOALS_PER_QUARTER = 10;
 const MIN_GOAL_WEIGHTAGE = 5;
 const MAX_GOAL_WEIGHTAGE = 100;
 const FULL_ALLOCATION_HUNDREDTHS = 10000;

@@ -34,7 +34,7 @@ import TaskWorkbookFrame, {
 } from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
 import { ChartPanel, SummaryCard } from "../../components/Dashboard/Dashboard";
 
-const MAX_GOALS_PER_QUARTER = 8;
+const MAX_GOALS_PER_QUARTER = 10;
 // One status card per goal status, in lifecycle order (same statuses as the
 // Goal Management filter). Any other status the user's goals are in (e.g.
 // Postpone) gets a card after these.

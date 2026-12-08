@@ -37,11 +37,12 @@ function getQuarterDayWindow(startDay, endDay, date = new Date()) {
 
 // Goal windows run in the LAST month of each quarter (days are that month's
 // dates, inclusive); goals are added and approved for the next quarter.
-// `endDay` null = the month's last day. E.g. Oct-Dec quarter: Add Goal 1-7
-// Dec, Manager/HOD approval 8-15 Dec, CFO approval 16-31 Dec.
+// All three windows open on day 1 and close on their own day. `endDay` null
+// = the month's last day. E.g. Oct-Dec quarter: Add Goal 1-7 Dec,
+// Manager/HOD approval 1-15 Dec, CFO approval 1-31 Dec.
 const GOAL_CREATION_DAYS = [1, 7];
-const MANAGER_HOD_APPROVAL_DAYS = [8, 15];
-const CFO_APPROVAL_DAYS = [16, null];
+const MANAGER_HOD_APPROVAL_DAYS = [1, 15];
+const CFO_APPROVAL_DAYS = [1, null];
 
 function getQuarterLastMonthWindow(startDay, endDay, date = new Date()) {
   const { quarterEndDate } = getFiscalQuarter(date);
@@ -103,11 +104,11 @@ function getManagerHodApprovalWindow(date = new Date()) {
     };
   }
 
-  // One-time extension: the Add Goal window was extended to 12 Dec 2026, so
-  // the Dec 2026 Manager/HOD approval window runs 13-20 Dec instead of 8-15
-  // Dec. Applies to every December 2026 date, so 8-12 Dec stay closed and
-  // the reminder job sees the new dates. `note` is shown in the reminder mail.
-  const hodExtensionStart = new Date(2026, 11, 13);
+  // One-time extension (this quarter only): the Dec 2026 Manager/HOD
+  // approval window closes on the revised date, 20 Dec, instead of 15 Dec.
+  // Applies to every December 2026 date so the reminder job sees the revised
+  // dates. `note` is shown in the reminder mail and approval messages.
+  const hodExtensionStart = new Date(2026, 11, 1);
   const hodExtensionEnd = new Date(2026, 11, 20);
   if (today.getFullYear() === 2026 && today.getMonth() === 11) {
     return {
@@ -122,7 +123,7 @@ function getManagerHodApprovalWindow(date = new Date()) {
 }
 
 const MANAGER_HOD_EXTENSION_NOTE =
-  "The goal approval timeline has been revised for this quarter only, to 13 Dec 2026 - 20 Dec 2026. The regular timeline (days 8-15 of the quarter's last month) applies from next quarter.";
+  "The goal approval timeline has been revised for this quarter only, to 01 Dec 2026 - 20 Dec 2026. The regular timeline (days 1-15 of the quarter's last month) applies from next quarter.";
 
 function getCfoApprovalWindow(date = new Date()) {
   const reopeningStart = new Date(2026, 10, 16);
@@ -138,24 +139,8 @@ function getCfoApprovalWindow(date = new Date()) {
     };
   }
 
-  // One-time extension: Manager/HOD approval moved to 13-20 Dec 2026, so the
-  // Dec 2026 CFO approval window runs 21-31 Dec instead of 16-31 Dec.
-  const cfoExtensionStart = new Date(2026, 11, 21);
-  const cfoExtensionEnd = new Date(2026, 11, 31);
-  if (today.getFullYear() === 2026 && today.getMonth() === 11) {
-    return {
-      startDate: cfoExtensionStart,
-      endDate: cfoExtensionEnd,
-      isOpen: today >= cfoExtensionStart && today <= cfoExtensionEnd,
-      note: CFO_EXTENSION_NOTE,
-    };
-  }
-
   return getQuarterLastMonthWindow(...CFO_APPROVAL_DAYS, date);
 }
-
-const CFO_EXTENSION_NOTE =
-  "The CFO goal approval timeline has been changed for this quarter only, to 21 Dec 2026 - 31 Dec 2026. The regular timeline (day 16 to the end of the quarter's last month) applies from next quarter.";
 
 function getFiscalQuarter(date = new Date()) {
   const localDate = toDate(date);

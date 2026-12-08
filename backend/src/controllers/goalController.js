@@ -87,7 +87,7 @@ const goalStatusFilterSql = (alias, status) => {
   return `${alias}.GoalStatus = @Status`;
 };
 
-const MAX_GOALS_PER_QUARTER = 8;
+const MAX_GOALS_PER_QUARTER = 10;
 const MIN_GOAL_WEIGHTAGE = 5;
 const MAX_GOAL_WEIGHTAGE = 100;
 
@@ -3448,8 +3448,8 @@ const changeGoalStatus = async (req, res) => {
         return res.status(403).json({
           success: false,
           message: isFinalApproval
-            ? `CFO approval is available only from day 16 to the end of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.${approvalWindow.note ? ` ${approvalWindow.note}` : ""}`
-            : `Manager/HOD approval is available only on days 8-15 of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.${approvalWindow.note ? ` ${approvalWindow.note}` : ""}`,
+            ? `CFO approval is available only from day 1 to the end of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.${approvalWindow.note ? ` ${approvalWindow.note}` : ""}`
+            : `Manager/HOD approval is available only on days 1-15 of the last month of each quarter. This quarter's window is ${formatWindowDate(approvalWindow.startDate)} through ${formatWindowDate(approvalWindow.endDate)}.${approvalWindow.note ? ` ${approvalWindow.note}` : ""}`,
         });
       }
     }

@@ -14,7 +14,7 @@ import { getRoleLabel } from "../../utils/roleLabel";
 import { getGoalReviewActions } from "../../utils/goalReviewActions";
 import api from "../../services/api";
 
-const MAX_GOALS_PER_QUARTER = 8;
+const MAX_GOALS_PER_QUARTER = 10;
 
 // One colour per goal status, so the stage is readable at a glance:
 // waiting for a decision (amber/sky/violet), approved and in progress

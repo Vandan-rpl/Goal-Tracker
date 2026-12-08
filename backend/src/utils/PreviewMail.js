@@ -200,28 +200,29 @@ IDEA_MAILS.push({
 // Window reminders: 3 windows x (opens tomorrow, closes in 2 days).
 const WINDOW_VARIANTS = [
     [GoalWindow.ADD_GOAL, "Add Goal", "01 Dec 2026", "07 Dec 2026"],
-    [GoalWindow.MANAGER_HOD_APPROVAL, "Manager/HOD approval", "08 Dec 2026", "15 Dec 2026"],
-    [GoalWindow.CFO_APPROVAL, "CFO approval", "16 Dec 2026", "31 Dec 2026"],
+    [GoalWindow.MANAGER_HOD_APPROVAL, "Manager/HOD approval", "01 Dec 2026", "15 Dec 2026"],
+    [GoalWindow.CFO_APPROVAL, "CFO approval", "01 Dec 2026", "31 Dec 2026"],
 ].flatMap(([window, name, startDate, endDate]) => [
     [`${name} – opens tomorrow`, { window, stage: "opening", startDate, endDate, targetQuarter: "Q4-2027" }],
     [`${name} – closes in 2 days`, { window, stage: "closing", startDate, endDate, targetQuarter: "Q4-2027" }],
 ]);
 
-// TEMPORARY (Dec 2026 one-time extension) – remove after this quarter.
-// Uses the real window dates and notes from utils/fiscalQuarter.js.
+// TEMPORARY (Dec 2026, this quarter only) – remove after this quarter.
+// All windows open 1 Dec; revised closings: Add Goal 12 Dec, Manager/HOD
+// 20 Dec, CFO 31 Dec (its normal date). Uses the real Manager/HOD note from
+// utils/fiscalQuarter.js.
 {
-    const { getManagerHodApprovalWindow, getCfoApprovalWindow } = require("./fiscalQuarter");
+    const { getManagerHodApprovalWindow } = require("./fiscalQuarter");
     const dec2026 = new Date(2026, 11, 7);
     const hodNote = getManagerHodApprovalWindow(dec2026).note;
-    const cfoNote = getCfoApprovalWindow(dec2026).note;
-    const hod = { window: GoalWindow.MANAGER_HOD_APPROVAL, startDate: "13 Dec 2026", endDate: "20 Dec 2026", targetQuarter: "Q4-2027", windowNote: hodNote };
-    const cfo = { window: GoalWindow.CFO_APPROVAL, startDate: "21 Dec 2026", endDate: "31 Dec 2026", targetQuarter: "Q4-2027", windowNote: cfoNote };
+    const addGoal = { window: GoalWindow.ADD_GOAL, startDate: "01 Dec 2026", endDate: "12 Dec 2026", targetQuarter: "Q4-2027" };
+    const hod = { window: GoalWindow.MANAGER_HOD_APPROVAL, startDate: "01 Dec 2026", endDate: "20 Dec 2026", targetQuarter: "Q4-2027", windowNote: hodNote };
+    const cfo = { window: GoalWindow.CFO_APPROVAL, startDate: "01 Dec 2026", endDate: "31 Dec 2026", targetQuarter: "Q4-2027" };
     WINDOW_VARIANTS.push(
-        ["TEMP Dec 2026 – Manager/HOD rescheduled (resend script)", { ...hod, stage: "revised" }],
-        ["TEMP Dec 2026 – Manager/HOD opens tomorrow (12 Dec)", { ...hod, stage: "opening" }],
+        ["TEMP Dec 2026 – Manager/HOD rescheduled (resend script: hod)", { ...hod, stage: "revised" }],
+        ["TEMP Dec 2026 – CFO rescheduled (resend script: cfo)", { ...cfo, stage: "revised" }],
+        ["TEMP Dec 2026 – Add Goal closes in 2 days (10 Dec)", { ...addGoal, stage: "closing" }],
         ["TEMP Dec 2026 – Manager/HOD closes in 2 days (18 Dec)", { ...hod, stage: "closing" }],
-        ["TEMP Dec 2026 – CFO opens tomorrow (20 Dec)", { ...cfo, stage: "opening" }],
-        ["TEMP Dec 2026 – CFO closes in 2 days (29 Dec)", { ...cfo, stage: "closing" }],
     );
 }
 
@@ -229,7 +230,7 @@ const GOAL_MAILS = [
     {
         event: GoalMailEvent.WINDOW_REMINDER,
         title: "Goal window reminder",
-        when: "Daily job, 9:00 AM: the day before a window opens and 2 days before it closes. For Jan–Mar goals: Add Goal 30 Nov / 5 Dec, Manager/HOD 7 Dec / 13 Dec, CFO 15 Dec / 29 Dec.",
+        when: "Daily job, 9:00 AM: the day before a window opens and 2 days before it closes. All three windows open on day 1, so the three 'opens tomorrow' mails go out together on the last day of the previous month; closing dates are unchanged. For Jan–Mar goals: opens 30 Nov (all three); closes Add Goal 5 Dec, Manager/HOD 13 Dec, CFO 29 Dec. Dec 2026 only: Add Goal 10 Dec, Manager/HOD 18 Dec (revised closings 12 / 20 Dec).",
         to: "Add Goal: every active user except Admin. Manager/HOD: users with team members. CFO: the CFO.",
         status: STATUS.JOB,
         contextVariants: WINDOW_VARIANTS,
