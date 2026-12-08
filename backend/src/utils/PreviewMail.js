@@ -243,6 +243,13 @@ const GOAL_MAILS = [
         status: STATUS.JOB,
     },
     {
+        event: GoalMailEvent.JOINT_ACCOUNTABILITY_ADDED,
+        title: "Added to joint accountability",
+        when: "A goal is submitted with joint accountability people, or someone is added to an already submitted goal. Once per person per goal; nothing while the goal is a Draft.",
+        to: "Each person in the goal's joint accountability",
+        status: STATUS.ACTIVE,
+    },
+    {
         event: GoalMailEvent.COMPLETION_REQUESTED,
         title: "Completion requested",
         when: "Employee clicks Mark complete on a goal.",

@@ -195,6 +195,20 @@ const GOAL_MAIL_EVENTS = Object.freeze({
     link: (context) => (context.stage === "revised" ? null : windowText(context).link),
     linkText: (context) => windowText(context).linkText,
   },
+  // Sent to a person named in a goal's joint accountability, once per goal,
+  // when the goal is submitted (or when they are added to an already
+  // submitted goal). context: none beyond goalId / recipientId.
+  [GoalMailEvent.JOINT_ACCOUNTABILITY_ADDED]: {
+    purpose: "Joint accountability",
+    actionRequired: true,
+    message: (goal) =>
+      `${goal.OwnerName} has added you to the joint accountability of this goal.`,
+    details: () => [],
+    note: () =>
+      `Action required: please open Joint Goals in ${PORTAL_NAME} to accept or decline this joint accountability.`,
+    goalLink: () => "/goals/joint",
+    linkText: "Open Joint Goals",
+  },
   [GoalMailEvent.DUE_REMINDER]: {
     purpose: (context) =>
       `Goal completion due in ${context.daysLeft} day${context.daysLeft === 1 ? "" : "s"}`,
@@ -289,7 +303,9 @@ const buildHtml = (definition, goal, context, recipient, testRecipient) => {
     : "";
 
   // A goal-less mail whose link() returns null gets no button.
-  const linkPath = goal ? `/goals/view/${goal.GoalID}` : definition.link(context);
+  const linkPath = goal
+    ? (definition.goalLink ? definition.goalLink(goal) : `/goals/view/${goal.GoalID}`)
+    : definition.link(context);
   const linkText =
     (typeof definition.linkText === "function" ? definition.linkText(context) : definition.linkText) ||
     "View Goal";

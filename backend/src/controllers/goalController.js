@@ -201,8 +201,10 @@ const hasJointAssignment = async (goalId, userId, transaction) => {
     .input("UserID", sql.Int, userId)
     .query(`
       SELECT TOP 1 1 AS IsAssigned
-      FROM dbo.GoalJointAccountability
-      WHERE GoalID = @GoalID AND UserID = @UserID
+      FROM dbo.GoalJointAccountability ja
+      JOIN dbo.Goals g ON g.GoalID = ja.GoalID
+      WHERE ja.GoalID = @GoalID AND ja.UserID = @UserID
+        AND g.GoalStatus <> 'Rejected' -- rejected goals are hidden from joint participants
     `);
   return result.recordset.length > 0;
 };
@@ -375,6 +377,68 @@ const notifyGoalHierarchy = async (
   }
 
   return notifiedIds;
+};
+
+const JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE = "GOAL_JOINT_ADDED";
+
+// Tells each person in a goal's joint accountability that they were added
+// (in-app notification + email), once per person per goal. Nothing is sent
+// while the goal is a Draft or Rejected (rejected goals are hidden from
+// joint participants), so adding and removing people then sends nothing;
+// they are told when the goal is submitted or resubmitted, or right away
+// when added to a goal that is already submitted. The notification row
+// (type GOAL_JOINT_ADDED, ReferenceId = GoalID) is the "already told"
+// record, so a later save only reaches newly added people. Call after the
+// transaction has committed. Never throws.
+const notifyJointAccountabilityUsers = async (goalId, actorUserId) => {
+  try {
+    const pool = await poolPromise;
+    const result = await pool
+      .request()
+      .input("GoalID", sql.Int, Number(goalId))
+      .input("NotificationType", sql.NVarChar(50), JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE)
+      .query(`
+        SELECT ja.UserID, g.GoalTitle,
+               CONCAT(owner.FirstName, ' ', owner.LastName) AS OwnerName
+        FROM dbo.GoalJointAccountability ja
+        JOIN dbo.Goals g ON g.GoalID = ja.GoalID
+        JOIN dbo.Users owner ON owner.UserID = g.UserID
+        WHERE ja.GoalID = @GoalID
+          AND ja.Status = 'Pending'
+          AND g.GoalStatus NOT IN ('Draft', 'Rejected', 'Cancelled')
+          AND NOT EXISTS (
+            SELECT 1 FROM dbo.Notifications n
+            WHERE n.UserId = ja.UserID
+              AND n.NotificationType = @NotificationType
+              AND n.ReferenceType = 'Goal'
+              AND n.ReferenceId = ja.GoalID
+          )
+      `);
+
+    for (const row of result.recordset) {
+      const { notified } = await notifyUser(pool, {
+        userId: row.UserID,
+        title: "Added to joint accountability",
+        message: `${row.OwnerName} has added you to the joint accountability of the goal "${row.GoalTitle}". Please accept or decline it in Joint Goals.`,
+        type: JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE,
+        referenceId: Number(goalId),
+        referenceType: "Goal",
+        createdBy: actorUserId,
+      });
+      // The notification row is the "already told" record; without it the
+      // email would go again on the next save, so skip it.
+      if (!notified) continue;
+      sendGoalMail(GoalMailEvent.JOINT_ACCOUNTABILITY_ADDED, {
+        goalId: Number(goalId),
+        recipientId: row.UserID,
+      });
+    }
+  } catch (error) {
+    console.error(
+      `[NOTIF FAILED] joint accountability notification. goalId=${goalId}:`,
+      error,
+    );
+  }
 };
 
 // 1. Get All Goals
@@ -1277,9 +1341,11 @@ const getGoalById = async (req, res) => {
       .input("GoalID", sql.BigInt, id)
       .input("UserID", sql.Int, requesterUserId)
       .query(`
-        SELECT TOP 1 JointAccountabilityID, ContributionNote, Status
-        FROM dbo.GoalJointAccountability
-        WHERE GoalID = @GoalID AND UserID = @UserID
+        SELECT TOP 1 ja.JointAccountabilityID, ja.ContributionNote, ja.Status
+        FROM dbo.GoalJointAccountability ja
+        JOIN dbo.Goals g ON g.GoalID = ja.GoalID
+        WHERE ja.GoalID = @GoalID AND ja.UserID = @UserID
+          AND g.GoalStatus <> 'Rejected' -- rejected goals are hidden from joint participants
       `);
     const jointAssignment = jointAssignmentResult.recordset[0] || null;
     const isJointParticipant = Boolean(jointAssignment);
@@ -1862,6 +1928,8 @@ const createGoal = async (req, res) => {
 
     await transaction.commit();
 
+    await notifyJointAccountabilityUsers(newGoalID, userId);
+
     const notifiedApprovers = await notifyGoalHierarchy(
       userId,
       newGoalID,
@@ -2332,6 +2400,8 @@ const updateGoal = async (req, res) => {
     }
 
     await transaction.commit();
+
+    await notifyJointAccountabilityUsers(id, userId);
 
     // A draft becomes visible to approvers only after it is submitted.
     // Creating a submitted goal already sends this notification; this
@@ -3004,6 +3074,10 @@ const saveGoalSheet = async (req, res) => {
     }
 
     await transaction.commit();
+
+    for (const savedGoal of savedGoals) {
+      await notifyJointAccountabilityUsers(savedGoal.GoalID, userId);
+    }
 
     let notifiedGoals = 0;
     if (GoalStatus === "Submitted") {

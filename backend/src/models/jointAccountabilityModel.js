@@ -39,7 +39,9 @@ const getJointAccountabilitiesByGoalId = async (goalId) => {
   return result.recordset;
 };
 
-// Goals where the given user is a joint accountability participant
+// Goals where the given user is a joint accountability participant.
+// Rejected goals are hidden from joint participants (they come back if the
+// owner resubmits).
 const getJointGoalsForUser = async (userId) => {
   const pool = await poolPromise;
   const request = pool.request();
@@ -58,6 +60,7 @@ const getJointGoalsForUser = async (userId) => {
     JOIN dbo.Goals g ON g.GoalID = ja.GoalID
     JOIN dbo.Users owner ON owner.UserID = g.UserID
     WHERE ja.UserID = @UserID
+      AND g.GoalStatus <> 'Rejected'
     ORDER BY g.CreatedDate DESC
   `);
   return result.recordset;
@@ -137,7 +140,8 @@ const syncJointAccountabilities = async (
   await insertJointAccountabilities(goalId, additions, transaction);
 };
 
-// Accept / Decline — scoped to the logged-in user's own row
+// Accept / Decline — scoped to the logged-in user's own row; not on a
+// Rejected goal (hidden from joint participants).
 const updateJointAccountabilityStatus = async (jointAccountabilityId, userId, status) => {
   const pool = await poolPromise;
   const request = pool.request();
@@ -150,6 +154,11 @@ const updateJointAccountabilityStatus = async (jointAccountabilityId, userId, st
     SET Status = @Status, ModifiedDate = GETDATE()
     OUTPUT INSERTED.*
     WHERE JointAccountabilityID = @ID AND UserID = @UserID AND Status = 'Pending'
+      AND EXISTS (
+        SELECT 1 FROM dbo.Goals g
+        WHERE g.GoalID = dbo.GoalJointAccountability.GoalID
+          AND g.GoalStatus <> 'Rejected'
+      )
   `);
   return result.recordset[0];
 };

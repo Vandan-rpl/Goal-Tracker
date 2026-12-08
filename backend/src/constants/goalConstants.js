@@ -28,6 +28,7 @@ const GoalMailEvent = Object.freeze({
   HOD_RATING_SUBMITTED: "hodRatingSubmitted",
   DUE_REMINDER: "dueReminder",
   WINDOW_REMINDER: "windowReminder",
+  JOINT_ACCOUNTABILITY_ADDED: "jointAccountabilityAdded",
 });
 
 // Goal windows the window reminder job (jobs/goalWindowReminderJob.js)
