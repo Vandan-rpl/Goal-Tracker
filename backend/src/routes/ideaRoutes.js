@@ -26,7 +26,7 @@ router.get(
 );
 
 /**
- * Get Reporting Manager Options (active Managers and HODs except the
+ * Get Reporting Manager Options (active Managers, HODs and the CFO except the
  * logged-in user)
  * GET /api/v1/ideas/leads
  */

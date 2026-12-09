@@ -9,7 +9,7 @@ export const getIdeaPurposes = async () => {
     return response.data.data;
 };
 
-// Reporting manager options for Share an Idea (active Managers and HODs).
+// Reporting manager options for Share an Idea (active Managers, HODs and the CFO).
 export const getIdeaLeads = async () => {
     const response = await api.get('/ideas/leads');
     return response.data.data;

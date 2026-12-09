@@ -235,8 +235,8 @@ const IDEA_ACTIVITY_REMARK_MAX_LENGTH = 1000;
 const IDEA_VIEW_ALL_ROLES = Object.freeze(["ADMIN", "BUSINESSHEAD"]);
 
 // dbo.Users.Role values that can be picked as an idea's reporting manager
-// (the lead).
-const IDEA_LEAD_ROLES = Object.freeze(["Manager", "HOD"]);
+// (the lead). BusinessHead is the CFO.
+const IDEA_LEAD_ROLES = Object.freeze(["Manager", "HOD", "BusinessHead"]);
 
 // Match the column sizes in dbo.Ideas.
 const IDEA_TITLE_MAX_LENGTH = 200;

@@ -173,7 +173,7 @@ const toViewer = (user) => ({
 const getPurposes = () => IDEA_PURPOSES;
 
 /**
- * Get Reporting Manager Options (active Managers and HODs except the
+ * Get Reporting Manager Options (active Managers, HODs and the CFO except the
  * logged-in user)
  */
 const getLeadOptions = async (userId) => {
