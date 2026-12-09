@@ -195,15 +195,21 @@ const GOAL_MAIL_EVENTS = Object.freeze({
     link: (context) => (context.stage === "revised" ? null : windowText(context).link),
     linkText: (context) => windowText(context).linkText,
   },
-  // Sent to a person named in a goal's joint accountability, once per goal,
-  // when the goal is submitted (or when they are added to an already
-  // submitted goal). context: none beyond goalId / recipientId.
+  // Sent to a person named in a goal's joint accountability, once per goal
+  // (main goal) or once per sub-goal, when the goal is submitted (or when
+  // they are added to an already submitted goal).
+  // context: { subGoalNo, subGoalTitle } for a sub-goal, else nothing.
   [GoalMailEvent.JOINT_ACCOUNTABILITY_ADDED]: {
     purpose: "Joint accountability",
     actionRequired: true,
-    message: (goal) =>
-      `${goal.OwnerName} has added you to the joint accountability of this goal.`,
-    details: () => [],
+    message: (goal, context) =>
+      context.subGoalNo
+        ? `${goal.OwnerName} has added you to the joint accountability of sub-goal ${context.subGoalNo} of this goal.`
+        : `${goal.OwnerName} has added you to the joint accountability of this goal.`,
+    details: (goal, context) =>
+      context.subGoalNo
+        ? [["Applies to", `Sub-goal ${context.subGoalNo} – ${context.subGoalTitle || ""}`]]
+        : [],
     note: () =>
       `Action required: please open Joint Goals in ${PORTAL_NAME} to accept or decline this joint accountability.`,
     goalLink: () => "/goals/joint",

@@ -245,8 +245,8 @@ const GOAL_MAILS = [
     {
         event: GoalMailEvent.JOINT_ACCOUNTABILITY_ADDED,
         title: "Added to joint accountability",
-        when: "A goal is submitted with joint accountability people, or someone is added to an already submitted goal. Once per person per goal; nothing while the goal is a Draft.",
-        to: "Each person in the goal's joint accountability",
+        when: "A goal is submitted with joint accountability people, or someone is added to an already submitted goal. Once per person per goal (main goal) or per sub-goal; nothing while the goal is a Draft.",
+        to: "Each person in the goal's joint accountability (main goal or a sub-goal)",
         status: STATUS.ACTIVE,
     },
     {

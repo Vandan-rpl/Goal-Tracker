@@ -204,9 +204,27 @@ const hasJointAssignment = async (goalId, userId, transaction) => {
       FROM dbo.GoalJointAccountability ja
       JOIN dbo.Goals g ON g.GoalID = ja.GoalID
       WHERE ja.GoalID = @GoalID AND ja.UserID = @UserID
-        AND g.GoalStatus <> 'Rejected' -- rejected goals are hidden from joint participants
+        AND g.GoalStatus NOT IN ('Draft', 'Rejected') -- drafts and rejected goals are hidden from joint participants
     `);
   return result.recordset.length > 0;
+};
+
+// Main goal weightage fields, withheld from a user who is a joint user only
+// on sub-goals of the goal.
+const MAIN_GOAL_WEIGHTAGE_FIELDS = ["Weightage", "AchievedWeightage"];
+
+// A GoalHistory OldValue/NewValue JSON string without the main goal
+// weightage fields (unparseable values are dropped).
+const stripMainGoalWeightageJson = (value) => {
+  if (!value) return value;
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object") return value;
+    for (const field of MAIN_GOAL_WEIGHTAGE_FIELDS) delete parsed[field];
+    return JSON.stringify(parsed);
+  } catch {
+    return null;
+  }
 };
 
 //For the goal history
@@ -382,14 +400,16 @@ const notifyGoalHierarchy = async (
 const JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE = "GOAL_JOINT_ADDED";
 
 // Tells each person in a goal's joint accountability that they were added
-// (in-app notification + email), once per person per goal. Nothing is sent
-// while the goal is a Draft or Rejected (rejected goals are hidden from
-// joint participants), so adding and removing people then sends nothing;
-// they are told when the goal is submitted or resubmitted, or right away
-// when added to a goal that is already submitted. The notification row
-// (type GOAL_JOINT_ADDED, ReferenceId = GoalID) is the "already told"
-// record, so a later save only reaches newly added people. Call after the
-// transaction has committed. Never throws.
+// (in-app notification + email): once per person per goal for a main-goal
+// joint user, once per person per sub-goal for a sub-goal joint user.
+// Nothing is sent while the goal is a Draft or Rejected (rejected goals are
+// hidden from joint participants), so adding and removing people then sends
+// nothing; they are told when the goal is submitted or resubmitted, or right
+// away when added to a goal that is already submitted. The notification row
+// (type GOAL_JOINT_ADDED; ReferenceType 'Goal' + GoalID for the main goal,
+// 'SubGoal' + SubGoalID for a sub-goal) is the "already told" record, so a
+// later save only reaches newly added people. Call after the transaction has
+// committed. Never throws.
 const notifyJointAccountabilityUsers = async (goalId, actorUserId) => {
   try {
     const pool = await poolPromise;
@@ -398,11 +418,13 @@ const notifyJointAccountabilityUsers = async (goalId, actorUserId) => {
       .input("GoalID", sql.Int, Number(goalId))
       .input("NotificationType", sql.NVarChar(50), JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE)
       .query(`
-        SELECT ja.UserID, g.GoalTitle,
+        SELECT ja.UserID, ja.SubGoalID, sg.SubGoalNo, sg.SubGoalTitle,
+               g.GoalTitle,
                CONCAT(owner.FirstName, ' ', owner.LastName) AS OwnerName
         FROM dbo.GoalJointAccountability ja
         JOIN dbo.Goals g ON g.GoalID = ja.GoalID
         JOIN dbo.Users owner ON owner.UserID = g.UserID
+        LEFT JOIN dbo.GoalSubGoals sg ON sg.SubGoalID = ja.SubGoalID
         WHERE ja.GoalID = @GoalID
           AND ja.Status = 'Pending'
           AND g.GoalStatus NOT IN ('Draft', 'Rejected', 'Cancelled')
@@ -410,19 +432,28 @@ const notifyJointAccountabilityUsers = async (goalId, actorUserId) => {
             SELECT 1 FROM dbo.Notifications n
             WHERE n.UserId = ja.UserID
               AND n.NotificationType = @NotificationType
-              AND n.ReferenceType = 'Goal'
-              AND n.ReferenceId = ja.GoalID
+              AND (
+                (ja.SubGoalID IS NULL
+                  AND n.ReferenceType = 'Goal'
+                  AND n.ReferenceId = ja.GoalID)
+                OR (ja.SubGoalID IS NOT NULL
+                  AND n.ReferenceType = 'SubGoal'
+                  AND n.ReferenceId = ja.SubGoalID)
+              )
           )
       `);
 
     for (const row of result.recordset) {
+      const isSubGoal = row.SubGoalID !== null && row.SubGoalID !== undefined;
       const { notified } = await notifyUser(pool, {
         userId: row.UserID,
         title: "Added to joint accountability",
-        message: `${row.OwnerName} has added you to the joint accountability of the goal "${row.GoalTitle}". Please accept or decline it in Joint Goals.`,
+        message: isSubGoal
+          ? `${row.OwnerName} has added you to the joint accountability of sub-goal ${row.SubGoalNo} "${row.SubGoalTitle}" of the goal "${row.GoalTitle}". Please accept or decline it in Joint Goals.`
+          : `${row.OwnerName} has added you to the joint accountability of the goal "${row.GoalTitle}". Please accept or decline it in Joint Goals.`,
         type: JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE,
-        referenceId: Number(goalId),
-        referenceType: "Goal",
+        referenceId: isSubGoal ? Number(row.SubGoalID) : Number(goalId),
+        referenceType: isSubGoal ? "SubGoal" : "Goal",
         createdBy: actorUserId,
       });
       // The notification row is the "already told" record; without it the
@@ -431,6 +462,10 @@ const notifyJointAccountabilityUsers = async (goalId, actorUserId) => {
       sendGoalMail(GoalMailEvent.JOINT_ACCOUNTABILITY_ADDED, {
         goalId: Number(goalId),
         recipientId: row.UserID,
+        ...(isSubGoal && {
+          subGoalNo: row.SubGoalNo,
+          subGoalTitle: row.SubGoalTitle,
+        }),
       });
     }
   } catch (error) {
@@ -1336,24 +1371,34 @@ const getGoalById = async (req, res) => {
           )
           .map(Number)
       : [];
-    const jointAssignmentResult = await pool
-      .request()
-      .input("GoalID", sql.BigInt, id)
-      .input("UserID", sql.Int, requesterUserId)
-      .query(`
-        SELECT TOP 1 ja.JointAccountabilityID, ja.ContributionNote, ja.Status
-        FROM dbo.GoalJointAccountability ja
-        JOIN dbo.Goals g ON g.GoalID = ja.GoalID
-        WHERE ja.GoalID = @GoalID AND ja.UserID = @UserID
-          AND g.GoalStatus <> 'Rejected' -- rejected goals are hidden from joint participants
-      `);
-    const jointAssignment = jointAssignmentResult.recordset[0] || null;
-    const isJointParticipant = Boolean(jointAssignment);
-    const canViewGoal =
+    // The requester's own joint rows on this goal: the main goal and/or
+    // individual sub-goals.
+    const jointAssignments =
+      await jointAccountabilityModel.getUserJointAssignmentsForGoal(
+        id,
+        requesterUserId,
+      );
+    const isJointParticipant = jointAssignments.length > 0;
+    const jointAssignment =
+      jointAssignments.find((row) => row.SubGoalID === null) ||
+      jointAssignments[0] ||
+      null;
+    const canViewGoalOtherwise =
       Number(requesterUserId) === Number(goal.UserID) ||
       ["CFO", "ADMIN"].includes(requesterRole) ||
-      assignedApproverIds.includes(Number(requesterUserId)) ||
-      isJointParticipant;
+      assignedApproverIds.includes(Number(requesterUserId));
+    const canViewGoal = canViewGoalOtherwise || isJointParticipant;
+    // Someone who can see this goal only because they are a joint user on
+    // some of its sub-goals sees just those sub-goals.
+    const isSubGoalJointOnly =
+      !canViewGoalOtherwise &&
+      isJointParticipant &&
+      jointAssignments.every((row) => row.SubGoalID !== null);
+    const jointSubGoalIds = new Set(
+      jointAssignments
+        .filter((row) => row.SubGoalID !== null)
+        .map((row) => String(row.SubGoalID)),
+    );
 
     if (!canViewGoal) {
       return res.status(403).json({
@@ -1365,7 +1410,9 @@ const getGoalById = async (req, res) => {
     const subGoalsResult = await pool
       .request()
       .input("GoalID", sql.BigInt, id)
-      .query("SELECT * FROM dbo.GoalSubGoals WHERE GoalID = @GoalID");
+      .query(
+        "SELECT * FROM dbo.GoalSubGoals WHERE GoalID = @GoalID ORDER BY SubGoalNo, SubGoalID",
+      );
 
     const historyResult = await pool
       .request()
@@ -1412,14 +1459,36 @@ const getGoalById = async (req, res) => {
               (approverId) => Number(approverId) === Number(requesterUserId),
             ))));
 
+    // A sub-goal-only joint user does not get the main goal's weightage.
+    const {
+      Weightage: mainGoalWeightage,
+      AchievedWeightage: mainGoalAchievedWeightage,
+      ...goalWithoutWeightage
+    } = goal;
+
     return res.status(200).json({
       success: true,
       data: {
-        ...goal,
+        ...(isSubGoalJointOnly ? goalWithoutWeightage : goal),
+        // The names of every joint user (other sub-goals included) are not
+        // shown to a sub-goal-only joint user.
+        JointAccountability: isSubGoalJointOnly
+          ? null
+          : goal.JointAccountability,
         IsGoalOwner: Number(requesterUserId) === Number(goal.UserID),
-        SubGoals: subGoalsResult.recordset,
+        SubGoals: isSubGoalJointOnly
+          ? subGoalsResult.recordset.filter((subGoal) =>
+              jointSubGoalIds.has(String(subGoal.SubGoalID)),
+            )
+          : subGoalsResult.recordset,
         CompletionPercentage: getGoalCompletionPercentage(goal),
-        History: historyResult.recordset,
+        History: isSubGoalJointOnly
+          ? historyResult.recordset.map((row) => ({
+              ...row,
+              OldValue: stripMainGoalWeightageJson(row.OldValue),
+              NewValue: stripMainGoalWeightageJson(row.NewValue),
+            }))
+          : historyResult.recordset,
         Reviews: reviews,
         HasReviewed: reviews.some(
           (review) => Number(review.ReviewedBy) === Number(requesterUserId),
@@ -1430,6 +1499,8 @@ const getGoalById = async (req, res) => {
         CanApproveOrReject: canApproveOrReject,
         ApprovalWindowExempt: isGoLiveOpenQuarter(goal.Quarter),
         IsJointParticipant: isJointParticipant,
+        IsSubGoalJointOnly: isSubGoalJointOnly,
+        JointAssignments: jointAssignments,
         JointAccountabilityID: jointAssignment?.JointAccountabilityID || null,
         JointStatus: jointAssignment?.Status || null,
         ContributionNote: jointAssignment?.ContributionNote || null,
@@ -1496,60 +1567,180 @@ const getSubGoalValidationError = (titledSubGoals, goalWeightage) =>
   getSubGoalCountError(titledSubGoals) ||
   getSubGoalWeightageError(titledSubGoals, goalWeightage);
 
-// Inserts a goal's sub-goals as SubGoalNo 1..n. Status is never taken from
-// the client: a resent sub-goal keeps its stored status (looked up by
-// SubGoalID in `existingStatuses`) and a new one starts Pending.
-const insertSubGoals = async (
-  transaction,
-  goalId,
-  validSubGoals,
-  existingStatuses = new Map(),
-) => {
+// Inserts a goal's sub-goals as SubGoalNo 1..n and returns their new
+// SubGoalIDs in the same order. Status is never taken from the client: a new
+// sub-goal starts Pending.
+const insertSubGoals = async (transaction, goalId, validSubGoals) => {
+  const subGoalIds = [];
   for (let i = 0; i < validSubGoals.length; i++) {
-    const sub = validSubGoals[i];
-    const subRequest = new sql.Request(transaction);
-    subRequest.input("GoalID", sql.BigInt, goalId);
-    subRequest.input("SubGoalNo", sql.Int, i + 1);
-    subRequest.input("SubGoalTitle", sql.NVarChar, sub.SubGoalTitle.trim());
-    subRequest.input(
-      "SubGoalDescription",
-      sql.NVarChar,
-      sub.SubGoalDescription || null,
+    subGoalIds.push(
+      await insertSubGoalRow(transaction, goalId, validSubGoals[i], i + 1),
     );
-    subRequest.input("Weightage", sql.Decimal(5, 2), Number(sub.Weightage));
-    subRequest.input("Target", sql.NVarChar, null);
-    subRequest.input(
-      "Status",
-      sql.VarChar,
-      getSubGoalStatus(existingStatuses.get(String(sub.SubGoalID))),
-    );
-
-    await subRequest.query(`
-        INSERT INTO dbo.GoalSubGoals (GoalID, SubGoalNo, SubGoalTitle, SubGoalDescription, Weightage, Target, Status, CreatedDate)
-        VALUES (@GoalID, @SubGoalNo, @SubGoalTitle, @SubGoalDescription, @Weightage, @Target, @Status, GETDATE())
-    `);
   }
+  return subGoalIds;
 };
 
-// Replaces all of a goal's sub-goals with `validSubGoals` (an empty list
-// clears them), keeping the status of sub-goals resent with their SubGoalID.
+const insertSubGoalRow = async (transaction, goalId, sub, subGoalNo) => {
+  const result = await new sql.Request(transaction)
+    .input("GoalID", sql.BigInt, goalId)
+    .input("SubGoalNo", sql.Int, subGoalNo)
+    .input("SubGoalTitle", sql.NVarChar, sub.SubGoalTitle.trim())
+    .input("SubGoalDescription", sql.NVarChar, sub.SubGoalDescription || null)
+    .input("Weightage", sql.Decimal(5, 2), Number(sub.Weightage))
+    .input("Target", sql.NVarChar, null)
+    .input("Status", sql.VarChar, getSubGoalStatus(null)).query(`
+        INSERT INTO dbo.GoalSubGoals (GoalID, SubGoalNo, SubGoalTitle, SubGoalDescription, Weightage, Target, Status, CreatedDate)
+        OUTPUT INSERTED.SubGoalID
+        VALUES (@GoalID, @SubGoalNo, @SubGoalTitle, @SubGoalDescription, @Weightage, @Target, @Status, GETDATE())
+    `);
+  return Number(result.recordset[0].SubGoalID);
+};
+
+// Makes a goal's sub-goals match `validSubGoals` (an empty list clears them)
+// and returns their SubGoalIDs in order. A sub-goal resent with its
+// SubGoalID is updated in place, so it keeps its SubGoalID, its status and
+// its joint accountability rows; it is renumbered to its new position. New
+// ones are inserted Pending. Removed ones are deleted together with their
+// joint accountability rows.
 const replaceSubGoals = async (transaction, goalId, validSubGoals) => {
   const existingSubGoalsResult = await new sql.Request(transaction)
     .input("GoalID", sql.BigInt, goalId)
-    .query(
-      "SELECT SubGoalID, Status FROM dbo.GoalSubGoals WHERE GoalID = @GoalID",
-    );
-  const existingStatuses = new Map(
-    existingSubGoalsResult.recordset.map((subGoal) => [
-      String(subGoal.SubGoalID),
-      subGoal.Status,
-    ]),
+    .query("SELECT SubGoalID FROM dbo.GoalSubGoals WHERE GoalID = @GoalID");
+  const existingIds = new Set(
+    existingSubGoalsResult.recordset.map((subGoal) => String(subGoal.SubGoalID)),
   );
-  await new sql.Request(transaction)
-    .input("GoalID", sql.BigInt, goalId)
-    .query("DELETE FROM dbo.GoalSubGoals WHERE GoalID = @GoalID");
+  const keptIds = new Set();
+  const subGoalIds = [];
 
-  await insertSubGoals(transaction, goalId, validSubGoals, existingStatuses);
+  for (let i = 0; i < validSubGoals.length; i++) {
+    const sub = validSubGoals[i];
+    const subGoalId = String(sub.SubGoalID ?? "");
+    if (existingIds.has(subGoalId) && !keptIds.has(subGoalId)) {
+      keptIds.add(subGoalId);
+      // Status outside SUB_GOAL_STATUSES falls back to Pending, as before.
+      await new sql.Request(transaction)
+        .input("GoalID", sql.BigInt, goalId)
+        .input("SubGoalID", sql.BigInt, Number(subGoalId))
+        .input("SubGoalNo", sql.Int, i + 1)
+        .input("SubGoalTitle", sql.NVarChar, sub.SubGoalTitle.trim())
+        .input("SubGoalDescription", sql.NVarChar, sub.SubGoalDescription || null)
+        .input("Weightage", sql.Decimal(5, 2), Number(sub.Weightage)).query(`
+          UPDATE dbo.GoalSubGoals
+          SET SubGoalNo = @SubGoalNo, SubGoalTitle = @SubGoalTitle,
+              SubGoalDescription = @SubGoalDescription, Weightage = @Weightage,
+              Target = NULL,
+              Status = CASE WHEN Status IN ('Pending', 'Completed') THEN Status ELSE 'Pending' END
+          WHERE SubGoalID = @SubGoalID AND GoalID = @GoalID
+        `);
+      subGoalIds.push(Number(subGoalId));
+    } else {
+      subGoalIds.push(await insertSubGoalRow(transaction, goalId, sub, i + 1));
+    }
+  }
+
+  const removedIds = [...existingIds]
+    .filter((subGoalId) => !keptIds.has(subGoalId))
+    .map(Number);
+  await jointAccountabilityModel.deleteJointAccountabilitiesForSubGoals(
+    transaction,
+    goalId,
+    removedIds,
+  );
+  for (const subGoalId of removedIds) {
+    await new sql.Request(transaction)
+      .input("GoalID", sql.BigInt, goalId)
+      .input("SubGoalID", sql.BigInt, subGoalId)
+      .query(
+        "DELETE FROM dbo.GoalSubGoals WHERE SubGoalID = @SubGoalID AND GoalID = @GoalID",
+      );
+  }
+
+  return subGoalIds;
+};
+
+// --- Joint accountability: main goal or one sub-goal -----------------------
+// The client sends each joint row as { UserID, SubGoalNo, ContributionNote }
+// where SubGoalNo is the sub-goal's 1-based position in the goal's sub-goal
+// list (the titled sub-goals as saved), or empty/null for the main goal.
+// Positions are used because new sub-goals have no SubGoalID until saved.
+
+const getSelectedJointRows = (jointAccountabilities) =>
+  (Array.isArray(jointAccountabilities) ? jointAccountabilities : [])
+    .filter(
+      (item) =>
+        Number.isInteger(Number(item?.UserID)) && Number(item.UserID) > 0,
+    )
+    .map((item) => {
+      const rawNo = item.SubGoalNo;
+      const subGoalNo =
+        rawNo === null || rawNo === undefined || rawNo === "" || Number(rawNo) === 0
+          ? null
+          : Number(rawNo);
+      return { ...item, UserID: Number(item.UserID), SubGoalNo: subGoalNo };
+    });
+
+// Validation message for the joint rows of one goal, or null.
+//  - the goal owner cannot be their own joint user
+//  - a sub-goal reference must point at an existing sub-goal
+//  - a user is on the main goal OR on sub-goals, never both
+//  - a user appears at most once on the main goal and once per sub-goal
+//    (but may be on several sub-goals)
+const getJointAccountabilityError = (
+  jointAccountabilities,
+  ownerUserId,
+  subGoalCount,
+) => {
+  const rows = getSelectedJointRows(jointAccountabilities);
+  const seen = new Set();
+  const mainUsers = new Set();
+  const subGoalUsers = new Set();
+
+  for (const row of rows) {
+    if (Number(row.UserID) === Number(ownerUserId)) {
+      return "The goal owner cannot be added as their own joint accountability user.";
+    }
+    if (
+      row.SubGoalNo !== null &&
+      (!Number.isInteger(row.SubGoalNo) ||
+        row.SubGoalNo < 1 ||
+        row.SubGoalNo > subGoalCount)
+    ) {
+      return "A joint user is linked to a sub-goal that does not exist. Choose Main Goal or one of this goal's sub-goals.";
+    }
+    const key = `${row.UserID}:${row.SubGoalNo ?? "main"}`;
+    if (seen.has(key)) {
+      return row.SubGoalNo === null
+        ? "The same employee is added more than once to the main goal."
+        : `The same employee is added more than once to sub-goal ${row.SubGoalNo}.`;
+    }
+    seen.add(key);
+    (row.SubGoalNo === null ? mainUsers : subGoalUsers).add(row.UserID);
+  }
+
+  for (const userId of mainUsers) {
+    if (subGoalUsers.has(userId)) {
+      return "An employee cannot be a joint user on both the main goal and a sub-goal of the same goal.";
+    }
+  }
+  return null;
+};
+
+// Turns validated joint rows into rows with SubGoalID, using the goal's
+// SubGoalIDs in position order.
+const resolveJointAccountabilities = (jointAccountabilities, subGoalIds) =>
+  getSelectedJointRows(jointAccountabilities).map((row) => ({
+    ...row,
+    SubGoalID: row.SubGoalNo === null ? null : subGoalIds[row.SubGoalNo - 1],
+  }));
+
+// A goal's stored SubGoalIDs in SubGoalNo order, inside `transaction`.
+const getStoredSubGoalIds = async (transaction, goalId) => {
+  const result = await new sql.Request(transaction)
+    .input("GoalID", sql.BigInt, goalId)
+    .query(
+      "SELECT SubGoalID FROM dbo.GoalSubGoals WHERE GoalID = @GoalID ORDER BY SubGoalNo, SubGoalID",
+    );
+  return result.recordset.map((row) => Number(row.SubGoalID));
 };
 
 // Inserts one dbo.Goals row inside `transaction` and returns its GoalID.
@@ -1807,6 +1998,19 @@ const createGoal = async (req, res) => {
     });
   }
 
+  const jointAccountabilityError = getJointAccountabilityError(
+    JointAccountabilities,
+    userId,
+    validSubGoals.length,
+  );
+  if (jointAccountabilityError) {
+    return res.status(400).json({
+      success: false,
+      message: jointAccountabilityError,
+      errors: { JointAccountabilities: jointAccountabilityError },
+    });
+  }
+
   const pool = await poolPromise;
 
   // SMART validation only applies when actually submitting for approval —
@@ -1918,11 +2122,15 @@ const createGoal = async (req, res) => {
     );
 
     // New sub-goals always start Pending; status is ticked after approval.
-    await insertSubGoals(transaction, newGoalID, validSubGoals);
+    const subGoalIds = await insertSubGoals(
+      transaction,
+      newGoalID,
+      validSubGoals,
+    );
 
     await jointAccountabilityModel.insertJointAccountabilities(
       newGoalID,
-      Array.isArray(JointAccountabilities) ? JointAccountabilities : [],
+      resolveJointAccountabilities(JointAccountabilities, subGoalIds),
       transaction,
     );
 
@@ -2110,6 +2318,29 @@ const updateGoal = async (req, res) => {
           success: false,
           message: subGoalError,
           errors: { SubGoals: subGoalError },
+        });
+      }
+    }
+
+    // Joint rows point at sub-goals by position: the sub-goals being saved
+    // when they are editable, otherwise the stored ones.
+    const canEditJointAccountabilities =
+      canEditAllFields && Array.isArray(JointAccountabilities);
+    const storedSubGoalIds = canEditJointAccountabilities
+      ? await getStoredSubGoalIds(transaction, id)
+      : [];
+    if (canEditJointAccountabilities) {
+      const jointAccountabilityError = getJointAccountabilityError(
+        JointAccountabilities,
+        existingGoal.UserID,
+        canEditSubGoals ? validSubGoals.length : storedSubGoalIds.length,
+      );
+      if (jointAccountabilityError) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: jointAccountabilityError,
+          errors: { JointAccountabilities: jointAccountabilityError },
         });
       }
     }
@@ -2354,14 +2585,6 @@ const updateGoal = async (req, res) => {
 
     await updateRequest.query(updateQuery);
 
-    if (canEditAllFields && Array.isArray(JointAccountabilities)) {
-      await jointAccountabilityModel.syncJointAccountabilities(
-        id,
-        JointAccountabilities,
-        transaction,
-      );
-    }
-
     const { oldValues, newValues } = buildGoalDiff(existingGoal, {
       GoalNumber: finalGoalNumber,
       GoalTitle: finalGoalTitle,
@@ -2396,7 +2619,20 @@ const updateGoal = async (req, res) => {
     if (canEditSubGoals) {
       // Status is never taken from the edit form; it is toggled only on
       // Approved goals through the sub-goal status endpoints.
-      await replaceSubGoals(transaction, id, validSubGoals);
+      const subGoalIds = await replaceSubGoals(transaction, id, validSubGoals);
+      if (canEditJointAccountabilities) {
+        await jointAccountabilityModel.syncJointAccountabilities(
+          id,
+          resolveJointAccountabilities(JointAccountabilities, subGoalIds),
+          transaction,
+        );
+      }
+    } else if (canEditJointAccountabilities) {
+      await jointAccountabilityModel.syncJointAccountabilities(
+        id,
+        resolveJointAccountabilities(JointAccountabilities, storedSubGoalIds),
+        transaction,
+      );
     }
 
     await transaction.commit();
@@ -2469,7 +2705,7 @@ const getSheetGoalSlots = (otherQuarterGoals) =>
   );
 
 // Field errors for one sheet row, keyed like the single-goal endpoints.
-const getGoalSheetRowErrors = (row, bounds) => {
+const getGoalSheetRowErrors = (row, bounds, ownerUserId) => {
   const { goal } = row;
   const errors = {};
 
@@ -2497,6 +2733,15 @@ const getGoalSheetRowErrors = (row, bounds) => {
     goal?.Weightage,
   );
   if (subGoalError) errors.SubGoals = subGoalError;
+
+  const jointAccountabilityError = getJointAccountabilityError(
+    goal?.JointAccountabilities,
+    ownerUserId,
+    row.validSubGoals.length,
+  );
+  if (jointAccountabilityError) {
+    errors.JointAccountabilities = jointAccountabilityError;
+  }
 
   return Object.keys(errors).length > 0 ? errors : null;
 };
@@ -2614,6 +2859,7 @@ const getGoalSheet = async (req, res) => {
             })),
           JointAccountabilities: jointAccountabilities.map((ja) => ({
             UserID: ja.UserID,
+            SubGoalID: ja.SubGoalID ?? null,
             ContributionNote: ja.ContributionNote,
           })),
         };
@@ -2806,7 +3052,9 @@ const saveGoalSheet = async (req, res) => {
     validSubGoals: getTitledSubGoals(goal?.SubGoals),
   }));
 
-  const rowErrors = rows.map((row) => getGoalSheetRowErrors(row, bounds));
+  const rowErrors = rows.map((row) =>
+    getGoalSheetRowErrors(row, bounds, userId),
+  );
   const seenGoalIds = new Set();
   rows.forEach((row, index) => {
     if (!row.GoalID) return;
@@ -2990,6 +3238,7 @@ const saveGoalSheet = async (req, res) => {
       };
 
       let goalId = GoalID;
+      let subGoalIds = [];
       if (existing) {
         await new sql.Request(transaction)
           .input("GoalID", sql.BigInt, GoalID)
@@ -3038,7 +3287,7 @@ const saveGoalSheet = async (req, res) => {
           );
         }
 
-        await replaceSubGoals(transaction, GoalID, validSubGoals);
+        subGoalIds = await replaceSubGoals(transaction, GoalID, validSubGoals);
       } else {
         goalId = await insertGoalRow(transaction, {
           ...values,
@@ -3057,12 +3306,12 @@ const saveGoalSheet = async (req, res) => {
           userId,
         );
         // New sub-goals always start Pending; status is ticked after approval.
-        await insertSubGoals(transaction, goalId, validSubGoals);
+        subGoalIds = await insertSubGoals(transaction, goalId, validSubGoals);
       }
 
       await jointAccountabilityModel.syncJointAccountabilities(
         goalId,
-        goal.JointAccountabilities,
+        resolveJointAccountabilities(goal.JointAccountabilities, subGoalIds),
         transaction,
       );
 
@@ -3070,6 +3319,9 @@ const saveGoalSheet = async (req, res) => {
         GoalID: goalId,
         GoalNumber: values.GoalNumber,
         GoalTitle: values.GoalTitle,
+        // In the order of the row's titled sub-goals, so the sheet can keep
+        // them for the next save.
+        SubGoalIDs: subGoalIds,
       });
     }
 
@@ -3112,9 +3364,10 @@ const saveGoalSheet = async (req, res) => {
           : `${goalCountLabel} saved as draft.`,
       data: {
         quarter: bounds.label,
-        goals: savedGoals.map(({ GoalID, GoalNumber }) => ({
+        goals: savedGoals.map(({ GoalID, GoalNumber, SubGoalIDs }) => ({
           GoalID,
           GoalNumber,
+          SubGoalIDs,
         })),
       },
     });
@@ -3174,11 +3427,23 @@ const getGoalHistory = async (req, res) => {
           )
           .map(Number)
       : [];
-    const canViewHistory =
+    const canViewOtherwise =
       Number(requesterUserId) === Number(goalOwnerId) ||
       ["CFO", "ADMIN"].includes(requesterRole) ||
-      assignedApproverIds.includes(Number(requesterUserId)) ||
-      (await hasJointAssignment(id, requesterUserId));
+      assignedApproverIds.includes(Number(requesterUserId));
+    const jointAssignments = canViewOtherwise
+      ? []
+      : await jointAccountabilityModel.getUserJointAssignmentsForGoal(
+          id,
+          requesterUserId,
+        );
+    const canViewHistory = canViewOtherwise || jointAssignments.length > 0;
+    // Same rule as the goal detail page: a joint user only on sub-goals
+    // does not see the main goal's weightage.
+    const isSubGoalJointOnly =
+      !canViewOtherwise &&
+      jointAssignments.length > 0 &&
+      jointAssignments.every((row) => row.SubGoalID !== null);
 
     if (!canViewHistory) {
       return res.status(403).json({
@@ -3212,6 +3477,9 @@ const getGoalHistory = async (req, res) => {
 
       const fields = Array.from(
         new Set([...Object.keys(oldValues), ...Object.keys(newValues)]),
+      ).filter(
+        (field) =>
+          !isSubGoalJointOnly || !MAIN_GOAL_WEIGHTAGE_FIELDS.includes(field),
       );
       return {
         historyId: row.GoalHistoryID,
@@ -3283,6 +3551,14 @@ const deleteGoal = async (req, res) => {
     await delHistReq
       .input("GoalID", sql.BigInt, id)
       .query("DELETE FROM dbo.GoalHistory WHERE GoalID = @GoalID");
+
+    // Sub-goal joint rows reference the sub-goals, so they go first (the
+    // main-goal rows are removed with the goal).
+    await new sql.Request(transaction)
+      .input("GoalID", sql.BigInt, id)
+      .query(
+        "DELETE FROM dbo.GoalJointAccountability WHERE GoalID = @GoalID AND SubGoalID IS NOT NULL",
+      );
 
     const delSubReq = new sql.Request(transaction);
     await delSubReq

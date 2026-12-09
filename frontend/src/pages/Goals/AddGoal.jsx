@@ -19,6 +19,10 @@ import GoalSheetRow, {
   GoalWorksheet,
 } from "../../components/GoalWorksheet/GoalWorksheet";
 import PendingGoalsSection from "./PendingGoalsSection";
+import {
+  getJointAccountabilityError,
+  getJointSubGoalNo,
+} from "../../utils/jointAccountability";
 import { formatDisplayDate } from "../../utils/dateTime";
 
 const MAX_GOALS_PER_QUARTER = 10;
@@ -77,7 +81,7 @@ const formatRowNumbers = (numbers) => {
 
 // Client-side checks for one row; the server repeats them (plus the SMART
 // criteria on Submit).
-const getRowErrors = (row, quarterRange) => {
+const getRowErrors = (row, quarterRange, getEmployeeName) => {
   const errors = {};
 
   if (!row.GoalTitle.trim()) {
@@ -117,6 +121,19 @@ const getRowErrors = (row, quarterRange) => {
 
   const subGoalError = getSubGoalError(getTitledSubGoals(row), row.Weightage);
   if (subGoalError) errors.SubGoals = subGoalError;
+
+  const jointError = getJointAccountabilityError(
+    row.JointAccountabilities,
+    row.SubGoals,
+    (userId) => {
+      const line = row.JointAccountabilities.find(
+        (accountability) =>
+          String(accountability.UserID) === userId && accountability.EmployeeName,
+      );
+      return line?.EmployeeName || getEmployeeName(userId);
+    },
+  );
+  if (jointError) errors.JointAccountabilities = jointError;
 
   return errors;
 };
@@ -162,6 +179,14 @@ const AddGoal = () => {
   const [jointAccountabilityUsers, setJointAccountabilityUsers] = useState([]);
   const [jointAccountabilityUsersLoading, setJointAccountabilityUsersLoading] =
     useState(true);
+  const getJointEmployeeName = (userId) => {
+    const employee = jointAccountabilityUsers.find(
+      (candidate) => String(candidate.UserID) === String(userId),
+    );
+    return employee
+      ? [employee.FirstName, employee.LastName].filter(Boolean).join(" ")
+      : "";
+  };
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -278,7 +303,10 @@ const AddGoal = () => {
     allocatedHundredths >= FULL_ALLOCATION_HUNDREDTHS &&
     !rows.some((row) => row.GoalID);
   const rowErrors = Object.fromEntries(
-    rows.map((row) => [row.key, getRowErrors(row, entryQuarterRange)]),
+    rows.map((row) => [
+      row.key,
+      getRowErrors(row, entryQuarterRange, getJointEmployeeName),
+    ]),
   );
   const hasRowErrors = rows.some(
     (row) => Object.keys(rowErrors[row.key]).length > 0,
@@ -479,26 +507,20 @@ const AddGoal = () => {
   };
 
   const buildGoalPayload = (row) => {
-    const selectedJointAccountabilities = [
-      ...new Map(
-        row.JointAccountabilities.filter(
-          (accountability) => accountability.UserID,
-        ).map((accountability) => [
+    // Duplicates are reported by the row validation, so every line with an
+    // employee is sent. The names list (Goals.JointAccountability) holds each
+    // person once.
+    const selectedJointAccountabilities = row.JointAccountabilities.filter(
+      (accountability) => accountability.UserID,
+    );
+    const jointAccountabilityNames = [
+      ...new Set(
+        selectedJointAccountabilities.map((accountability) =>
           String(accountability.UserID),
-          accountability,
-        ]),
-      ).values(),
-    ];
-    const jointAccountabilityNames = selectedJointAccountabilities
-      .map((accountability) => {
-        const employee = jointAccountabilityUsers.find(
-          (candidate) =>
-            String(candidate.UserID) === String(accountability.UserID),
-        );
-        return employee
-          ? [employee.FirstName, employee.LastName].filter(Boolean).join(" ")
-          : null;
-      })
+        ),
+      ),
+    ]
+      .map(getJointEmployeeName)
       .filter(Boolean)
       .join(", ");
 
@@ -520,6 +542,7 @@ const AddGoal = () => {
       JointAccountabilities: selectedJointAccountabilities.map(
         (accountability) => ({
           UserID: Number(accountability.UserID),
+          SubGoalNo: getJointSubGoalNo(accountability.AppliesTo, row.SubGoals),
         }),
       ),
     };
@@ -569,13 +592,25 @@ const AddGoal = () => {
         return;
       }
 
-      // New rows are now saved drafts; keep their GoalIDs so the next save
-      // updates them instead of inserting again.
+      // New rows are now saved drafts; keep their GoalIDs (and their titled
+      // sub-goals' SubGoalIDs) so the next save updates them instead of
+      // inserting again.
       const savedGoals = response.data?.data?.goals || [];
       setRows((previous) =>
         previous.map((row) => {
           const savedGoal = savedGoals[rowKeys.indexOf(row.key)];
-          return savedGoal ? { ...row, GoalID: savedGoal.GoalID } : row;
+          if (!savedGoal) return row;
+          const subGoalIds = savedGoal.SubGoalIDs || [];
+          let titledIndex = 0;
+          return {
+            ...row,
+            GoalID: savedGoal.GoalID,
+            SubGoals: row.SubGoals.map((subGoal) =>
+              subGoal.SubGoalTitle.trim() && subGoalIds[titledIndex] !== undefined
+                ? { ...subGoal, SubGoalID: subGoalIds[titledIndex++] }
+                : subGoal,
+            ),
+          };
         }),
       );
       setServerErrors({});

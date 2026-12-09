@@ -1,5 +1,16 @@
 const { poolPromise, sql } = require("../config/db");
 
+// A joint accountability row applies to the main goal (SubGoalID NULL) or to
+// one sub-goal of it (SubGoalID set). Rows passed to insert/sync are already
+// resolved by the controller: { UserID, SubGoalID|null, ContributionNote, Weightage }.
+
+const toSubGoalId = (value) =>
+  value === null || value === undefined || value === "" ? null : Number(value);
+
+// One row per (user, main goal or sub-goal).
+const jointRowKey = (userId, subGoalId) =>
+  `${Number(userId)}:${toSubGoalId(subGoalId) ?? "main"}`;
+
 // Insert multiple joint accountability rows for a goal
 const insertJointAccountabilities = async (
   goalId,
@@ -14,34 +25,41 @@ const insertJointAccountabilities = async (
     const request = transaction ? new sql.Request(transaction) : pool.request();
     request.input("GoalID", sql.Int, goalId);
     request.input("UserID", sql.Int, ja.UserID);
+    request.input("SubGoalID", sql.BigInt, toSubGoalId(ja.SubGoalID));
     request.input("ContributionNote", sql.NVarChar(500), ja.ContributionNote || null);
     request.input("Weightage", sql.Decimal(5, 2), ja.Weightage || null);
 
     await request.query(`
-      INSERT INTO dbo.GoalJointAccountability (GoalID, UserID, ContributionNote, Weightage, Status)
-      VALUES (@GoalID, @UserID, @ContributionNote, @Weightage, 'Pending')
+      INSERT INTO dbo.GoalJointAccountability (GoalID, UserID, SubGoalID, ContributionNote, Weightage, Status)
+      VALUES (@GoalID, @UserID, @SubGoalID, @ContributionNote, @Weightage, 'Pending')
     `);
   }
 };
 
-// Get joint accountability rows for a goal, with employee names joined
+// Get joint accountability rows for a goal, with employee names and the
+// sub-goal each row applies to (SubGoalNo/SubGoalTitle NULL = main goal).
 const getJointAccountabilitiesByGoalId = async (goalId) => {
   const pool = await poolPromise;
   const request = pool.request();
   request.input("GoalID", sql.Int, goalId);
 
   const result = await request.query(`
-    SELECT ja.*, u.FirstName, u.LastName, u.Designation
+    SELECT ja.*, u.FirstName, u.LastName, u.Designation,
+           sg.SubGoalNo, sg.SubGoalTitle
     FROM dbo.GoalJointAccountability ja
     JOIN dbo.Users u ON u.UserID = ja.UserID
+    LEFT JOIN dbo.GoalSubGoals sg ON sg.SubGoalID = ja.SubGoalID
     WHERE ja.GoalID = @GoalID
+    ORDER BY CASE WHEN ja.SubGoalID IS NULL THEN 0 ELSE 1 END, sg.SubGoalNo,
+             u.FirstName, u.LastName
   `);
   return result.recordset;
 };
 
-// Goals where the given user is a joint accountability participant.
-// Rejected goals are hidden from joint participants (they come back if the
-// owner resubmits).
+// Goals where the given user is a joint accountability participant, one row
+// per joint row (main goal or sub-goal). Only submitted goals are shown:
+// Draft and Rejected goals are hidden from joint participants (they appear
+// once the owner submits or resubmits).
 const getJointGoalsForUser = async (userId) => {
   const pool = await poolPromise;
   const request = pool.request();
@@ -51,6 +69,9 @@ const getJointGoalsForUser = async (userId) => {
     SELECT
       g.*,
       ja.JointAccountabilityID,
+      ja.SubGoalID AS JointSubGoalID,
+      sg.SubGoalNo AS JointSubGoalNo,
+      sg.SubGoalTitle AS JointSubGoalTitle,
       ja.ContributionNote,
       ja.Weightage AS JointWeightage,
       ja.Status AS JointStatus,
@@ -59,23 +80,39 @@ const getJointGoalsForUser = async (userId) => {
     FROM dbo.GoalJointAccountability ja
     JOIN dbo.Goals g ON g.GoalID = ja.GoalID
     JOIN dbo.Users owner ON owner.UserID = g.UserID
+    LEFT JOIN dbo.GoalSubGoals sg ON sg.SubGoalID = ja.SubGoalID
     WHERE ja.UserID = @UserID
-      AND g.GoalStatus <> 'Rejected'
-    ORDER BY g.CreatedDate DESC
+      AND g.GoalStatus NOT IN ('Draft', 'Rejected')
+    ORDER BY g.CreatedDate DESC,
+             CASE WHEN ja.SubGoalID IS NULL THEN 0 ELSE 1 END, sg.SubGoalNo
   `);
   return result.recordset;
 };
 
-// Replace all joint accountability rows for a goal (used on goal update)
-const replaceJointAccountabilities = async (goalId, jointAccountabilities) => {
+// The requester's own joint rows on one goal (main goal and/or sub-goals).
+// Draft and Rejected goals are hidden from joint participants.
+const getUserJointAssignmentsForGoal = async (goalId, userId) => {
   const pool = await poolPromise;
-  const deleteRequest = pool.request();
-  deleteRequest.input("GoalID", sql.Int, goalId);
-  await deleteRequest.query(`DELETE FROM dbo.GoalJointAccountability WHERE GoalID = @GoalID`);
-
-  await insertJointAccountabilities(goalId, jointAccountabilities);
+  const result = await pool
+    .request()
+    .input("GoalID", sql.BigInt, goalId)
+    .input("UserID", sql.Int, userId)
+    .query(`
+      SELECT ja.JointAccountabilityID, ja.SubGoalID, ja.ContributionNote,
+             ja.Status, sg.SubGoalNo, sg.SubGoalTitle
+      FROM dbo.GoalJointAccountability ja
+      JOIN dbo.Goals g ON g.GoalID = ja.GoalID
+      LEFT JOIN dbo.GoalSubGoals sg ON sg.SubGoalID = ja.SubGoalID
+      WHERE ja.GoalID = @GoalID AND ja.UserID = @UserID
+        AND g.GoalStatus NOT IN ('Draft', 'Rejected') -- drafts and rejected goals are hidden from joint participants
+      ORDER BY CASE WHEN ja.SubGoalID IS NULL THEN 0 ELSE 1 END, sg.SubGoalNo
+    `);
+  return result.recordset;
 };
 
+// Makes a goal's joint rows match `jointAccountabilities` (resolved rows).
+// A row is identified by (UserID, SubGoalID): kept rows keep their
+// Accepted/Declined status, missing rows are deleted, new rows start Pending.
 const syncJointAccountabilities = async (
   goalId,
   jointAccountabilities,
@@ -86,31 +123,30 @@ const syncJointAccountabilities = async (
   const existingResult = await request
     .input("GoalID", sql.Int, goalId)
     .query(`
-      SELECT UserID
+      SELECT JointAccountabilityID, UserID, SubGoalID
       FROM dbo.GoalJointAccountability
       WHERE GoalID = @GoalID
     `);
-  const existingUserIds = new Set(
-    existingResult.recordset.map((row) => Number(row.UserID)),
-  );
   const selected = new Map(
     (Array.isArray(jointAccountabilities) ? jointAccountabilities : [])
       .filter((item) => Number.isInteger(Number(item?.UserID)) && Number(item.UserID) > 0)
-      .map((item) => [Number(item.UserID), item]),
+      .map((item) => [jointRowKey(item.UserID, item.SubGoalID), item]),
   );
+  const existingKeys = new Set();
 
-  for (const existingUserId of existingUserIds) {
-    const item = selected.get(existingUserId);
+  for (const existing of existingResult.recordset) {
+    const key = jointRowKey(existing.UserID, existing.SubGoalID);
+    existingKeys.add(key);
+    const item = selected.get(key);
     const rowRequest = transaction
       ? new sql.Request(transaction)
       : pool.request();
-    rowRequest.input("GoalID", sql.Int, goalId);
-    rowRequest.input("UserID", sql.Int, existingUserId);
+    rowRequest.input("ID", sql.Int, existing.JointAccountabilityID);
 
     if (!item) {
       await rowRequest.query(`
         DELETE FROM dbo.GoalJointAccountability
-        WHERE GoalID = @GoalID AND UserID = @UserID
+        WHERE JointAccountabilityID = @ID
       `);
       continue;
     }
@@ -130,18 +166,36 @@ const syncJointAccountabilities = async (
       SET ContributionNote = @ContributionNote,
           Weightage = @Weightage,
           ModifiedDate = GETDATE()
-      WHERE GoalID = @GoalID AND UserID = @UserID
+      WHERE JointAccountabilityID = @ID
     `);
   }
 
   const additions = [...selected.entries()]
-    .filter(([userId]) => !existingUserIds.has(userId))
+    .filter(([key]) => !existingKeys.has(key))
     .map(([, item]) => item);
   await insertJointAccountabilities(goalId, additions, transaction);
 };
 
+// Deletes the joint rows of the given sub-goals (before the sub-goals
+// themselves are deleted), inside `transaction`.
+const deleteJointAccountabilitiesForSubGoals = async (
+  transaction,
+  goalId,
+  subGoalIds,
+) => {
+  for (const subGoalId of subGoalIds) {
+    await new sql.Request(transaction)
+      .input("GoalID", sql.BigInt, goalId)
+      .input("SubGoalID", sql.BigInt, subGoalId)
+      .query(`
+        DELETE FROM dbo.GoalJointAccountability
+        WHERE GoalID = @GoalID AND SubGoalID = @SubGoalID
+      `);
+  }
+};
+
 // Accept / Decline — scoped to the logged-in user's own row; not on a
-// Rejected goal (hidden from joint participants).
+// Draft or Rejected goal (hidden from joint participants).
 const updateJointAccountabilityStatus = async (jointAccountabilityId, userId, status) => {
   const pool = await poolPromise;
   const request = pool.request();
@@ -157,7 +211,7 @@ const updateJointAccountabilityStatus = async (jointAccountabilityId, userId, st
       AND EXISTS (
         SELECT 1 FROM dbo.Goals g
         WHERE g.GoalID = dbo.GoalJointAccountability.GoalID
-          AND g.GoalStatus <> 'Rejected'
+          AND g.GoalStatus NOT IN ('Draft', 'Rejected')
       )
   `);
   return result.recordset[0];
@@ -167,7 +221,8 @@ module.exports = {
   insertJointAccountabilities,
   getJointAccountabilitiesByGoalId,
   getJointGoalsForUser,
-  replaceJointAccountabilities,
+  getUserJointAssignmentsForGoal,
   syncJointAccountabilities,
+  deleteJointAccountabilitiesForSubGoals,
   updateJointAccountabilityStatus,
 };

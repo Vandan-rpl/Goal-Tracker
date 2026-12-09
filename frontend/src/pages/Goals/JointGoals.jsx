@@ -6,6 +6,7 @@ import api from "../../services/api";
 import TableLoader from "../../components/loaders/TableLoader";
 import EmptyState from "../../components/EmptyState/EmptyState";
 import { getGoalStatusLabelOf } from "../../utils/goalStatus";
+import { formatJointTarget } from "../../utils/jointAccountability";
 
 const JointGoals = () => {
   const [goals, setGoals] = useState([]);
@@ -46,6 +47,7 @@ const JointGoals = () => {
               <thead className="bg-gray-50/75">
                 <tr>
                   <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Goal</th>
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Applies To</th>
                   <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Owner</th>
                   <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">My Status</th>
                   <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Goal Status</th>
@@ -55,8 +57,8 @@ const JointGoals = () => {
               <tbody className="bg-white divide-y divide-gray-200">
                 {loading ? (
                   <tr>
-                    <td colSpan="5" className="p-0">
-                      <TableLoader rows={5} columns={5} showToolbar={false} paper={false} />
+                    <td colSpan="6" className="p-0">
+                      <TableLoader rows={5} columns={6} showToolbar={false} paper={false} />
                     </td>
                   </tr>
                 ) : goals.length > 0 ? (
@@ -64,6 +66,9 @@ const JointGoals = () => {
                     <tr key={goal.JointAccountabilityID} className="hover:bg-gray-50/50 transition">
                       <td className="px-6 py-4 min-w-64">
                         <div className="text-sm font-bold text-gray-900">#{goal.GoalNumber} - {goal.GoalTitle}</div>
+                      </td>
+                      <td className="px-6 py-4 min-w-48 text-sm text-gray-700">
+                        {formatJointTarget(goal.JointSubGoalNo, goal.JointSubGoalTitle)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         {[goal.OwnerFirstName, goal.OwnerLastName].filter(Boolean).join(" ") || "Unknown"}
@@ -86,7 +91,7 @@ const JointGoals = () => {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan="5" className="p-0">
+                    <td colSpan="6" className="p-0">
                       <EmptyState
                         icon={<AssignmentOutlinedIcon sx={{ fontSize: 40 }} />}
                         title="No joint goals"

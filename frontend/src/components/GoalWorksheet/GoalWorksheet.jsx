@@ -17,6 +17,11 @@ import {
   worksheetLineClass,
   worksheetLineRemoveClass,
 } from "../../utils/goalWorksheet";
+import {
+  MAIN_GOAL,
+  clearRemovedSubGoalTarget,
+  getAppliesToOptions,
+} from "../../utils/jointAccountability";
 
 const MIN_GOAL_WEIGHTAGE = 5;
 const MAX_GOAL_WEIGHTAGE = 100;
@@ -180,10 +185,18 @@ const GoalSheetRow = ({
         : [...subGoals, createSubGoal()],
     );
 
-  const removeSubGoalRow = (lineKey) =>
+  // Joint lines on the removed sub-goal lose their target and must be set
+  // again (they never silently move to another sub-goal).
+  const removeSubGoalRow = (lineKey) => {
     updateSubGoals((subGoals) =>
       subGoals.filter((subGoal) => subGoal.key !== lineKey),
     );
+    if (row.JointAccountabilities.some((ja) => ja.AppliesTo === lineKey)) {
+      updateJointAccountabilities((accountabilities) =>
+        clearRemovedSubGoalTarget(accountabilities, lineKey),
+      );
+    }
+  };
 
   const handleSubGoalChange = (lineKey, e) => {
     const { name, value } = e.target;
@@ -223,6 +236,13 @@ const GoalSheetRow = ({
       ),
     );
   };
+
+  // Options follow the row's current sub-goal lines, so they update live as
+  // sub-goals are added, removed or renamed.
+  const appliesToOptions = getAppliesToOptions(row.SubGoals);
+  const getAppliesToLabel = (ja) =>
+    appliesToOptions.find((option) => option.value === ja.AppliesTo)?.label ||
+    "Main Goal";
 
   const getJointEmployeeName = (ja) => {
     if (ja.EmployeeName) return ja.EmployeeName;
@@ -497,26 +517,51 @@ const GoalSheetRow = ({
           <>
             {row.JointAccountabilities.map((ja, jaIndex) => (
               <div className={worksheetLineClass} key={ja.key}>
-                <select
-                  className={`${worksheetControlClass} min-w-0 flex-1 truncate px-2`}
-                  aria-label={`Goal ${goalNumber} joint employee ${jaIndex + 1}`}
-                  name="UserID"
-                  value={ja.UserID}
-                  disabled={jointAccountabilityUsersLoading}
-                  onChange={(e) => handleJointAccountabilityChange(ja.key, e)}
-                >
-                  <option value="">
-                    {jointAccountabilityUsersLoading
-                      ? "Loading..."
-                      : "Select employee"}
-                  </option>
-                  {jointAccountabilityUsers.map((employee) => (
-                    <option key={employee.UserID} value={employee.UserID}>
-                      {getEmployeeName(employee)}
-                      {employee.Designation ? ` - ${employee.Designation}` : ""}
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <select
+                    className={`${worksheetControlClass} min-w-0 truncate px-2`}
+                    aria-label={`Goal ${goalNumber} joint employee ${jaIndex + 1}`}
+                    name="UserID"
+                    value={ja.UserID}
+                    disabled={jointAccountabilityUsersLoading}
+                    onChange={(e) => handleJointAccountabilityChange(ja.key, e)}
+                  >
+                    <option value="">
+                      {jointAccountabilityUsersLoading
+                        ? "Loading..."
+                        : "Select employee"}
                     </option>
-                  ))}
-                </select>
+                    {jointAccountabilityUsers.map((employee) => (
+                      <option key={employee.UserID} value={employee.UserID}>
+                        {getEmployeeName(employee)}
+                        {employee.Designation ? ` - ${employee.Designation}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="flex items-center border-t border-dashed border-[#e4e9f0]">
+                    <span className="shrink-0 pl-2 text-[10px] font-semibold text-slate-500">
+                      Applies to
+                    </span>
+                    <select
+                      className={`${worksheetControlClass} min-h-[34px] min-w-0 flex-1 truncate px-2 ${ja.AppliesTo === "" ? "text-[#b3403f]" : ""}`}
+                      aria-label={`Goal ${goalNumber} joint employee ${jaIndex + 1} applies to`}
+                      name="AppliesTo"
+                      value={ja.AppliesTo}
+                      onChange={(e) => handleJointAccountabilityChange(ja.key, e)}
+                    >
+                      {ja.AppliesTo === "" && (
+                        <option value="" disabled>
+                          Sub-goal removed - choose again
+                        </option>
+                      )}
+                      {appliesToOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
                 <button
                   type="button"
                   className={worksheetLineRemoveClass}
@@ -550,7 +595,7 @@ const GoalSheetRow = ({
                   className={`${worksheetControlClass} min-w-0 flex-1 truncate px-2`}
                   aria-label={`Goal ${goalNumber} joint employee ${jaIndex + 1}`}
                   type="text"
-                  value={getJointEmployeeName(ja)}
+                  value={`${getJointEmployeeName(ja)} · ${ja.AppliesTo === MAIN_GOAL ? "Main Goal" : getAppliesToLabel(ja)}`}
                   readOnly
                 />
               </div>

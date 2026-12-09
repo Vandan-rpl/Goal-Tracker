@@ -1,6 +1,8 @@
 // Row state and styling shared by the goal worksheet (Add Goal). The row
 // markup is components/GoalWorksheet.
 
+import { MAIN_GOAL, getAppliesToForSaved } from "./jointAccountability";
+
 export const worksheetControlClass =
   "block w-full min-h-[42px] px-[10px] border border-transparent bg-transparent text-xs text-[#202522] shadow-none placeholder:text-[#9aa39b] read-only:bg-slate-50 read-only:text-slate-500 focus:relative focus:z-[1] focus:border-2 focus:border-[#2c3e82] focus:bg-white focus:outline-none";
 export const worksheetErrorClass =
@@ -75,9 +77,16 @@ export const createSubGoal = (subGoal = {}) => ({
 
 // EmployeeName is shown only in a read-only joint-employee cell, from a
 // saved goal's joint accountability rows (which carry the employee's name).
-export const createJointAccountability = (accountability = {}) => ({
+// AppliesTo is the main goal (default) or the key of one of the row's
+// sub-goal lines (utils/jointAccountability); a saved row is matched to its
+// sub-goal line by SubGoalID.
+export const createJointAccountability = (accountability = {}, subGoals = []) => ({
   key: createLineKey(),
   UserID: toInputValue(accountability.UserID),
+  AppliesTo:
+    accountability.UserID === undefined
+      ? MAIN_GOAL
+      : getAppliesToForSaved(accountability.SubGoalID, subGoals),
   ContributionNote: toInputValue(accountability.ContributionNote),
   EmployeeName: [accountability.FirstName, accountability.LastName]
     .filter(Boolean)
@@ -86,19 +95,22 @@ export const createJointAccountability = (accountability = {}) => ({
 
 // One sheet row. `goal` is a saved goal (dates as 'YYYY-MM-DD'), or omitted
 // for a new, unsaved row.
-export const createGoalRow = (goal = {}) => ({
-  key: createRowKey(),
-  GoalID: goal.GoalID ?? null,
-  GoalTitle: toInputValue(goal.GoalTitle),
-  Priority: goal.Priority || "Medium",
-  Weightage: toInputValue(goal.Weightage),
-  StartDate: formatDateForDisplay(goal.StartDate || ""),
-  Timeline: formatDateForDisplay(goal.Timeline || ""),
-  ValidationSource: toInputValue(goal.ValidationSource),
-  CrossFunctionalGoal: Boolean(goal.CrossFunctionalGoal),
-  SubGoals: (goal.SubGoals || []).map(createSubGoal),
-  JointAccountabilities: (goal.JointAccountabilities || []).map(
-    createJointAccountability,
-  ),
-  touched: {},
-});
+export const createGoalRow = (goal = {}) => {
+  const subGoals = (goal.SubGoals || []).map(createSubGoal);
+  return {
+    key: createRowKey(),
+    GoalID: goal.GoalID ?? null,
+    GoalTitle: toInputValue(goal.GoalTitle),
+    Priority: goal.Priority || "Medium",
+    Weightage: toInputValue(goal.Weightage),
+    StartDate: formatDateForDisplay(goal.StartDate || ""),
+    Timeline: formatDateForDisplay(goal.Timeline || ""),
+    ValidationSource: toInputValue(goal.ValidationSource),
+    CrossFunctionalGoal: Boolean(goal.CrossFunctionalGoal),
+    SubGoals: subGoals,
+    JointAccountabilities: (goal.JointAccountabilities || []).map(
+      (accountability) => createJointAccountability(accountability, subGoals),
+    ),
+    touched: {},
+  };
+};

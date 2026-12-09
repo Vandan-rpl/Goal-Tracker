@@ -14,6 +14,19 @@ import {
 } from "../../utils/subGoals";
 import DateInput from "../../components/DateInput/DateInput";
 import { getGoalStatusLabel } from "../../utils/goalStatus";
+import {
+  MAIN_GOAL,
+  clearRemovedSubGoalTarget,
+  getAppliesToForSaved,
+  getAppliesToOptions,
+  getJointAccountabilityError,
+  getJointSubGoalNo,
+} from "../../utils/jointAccountability";
+
+// Keys for sub-goal lines, so joint participants can point at a sub-goal
+// before it is saved.
+let lastSubGoalKey = 0;
+const createSubGoalKey = () => `edit-sub-goal-${++lastSubGoalKey}`;
 
 const MIN_GOAL_WEIGHTAGE = 5;
 const MAX_GOAL_WEIGHTAGE = 100;
@@ -116,6 +129,14 @@ const EditGoal = () => {
           CrossFunctionalGoal: Boolean(goal.CrossFunctionalGoal),
           GoalStatus: goal.GoalStatus || "Draft",
         });
+        const loadedSubGoals = (goal.SubGoals || []).map((sub) => ({
+          key: createSubGoalKey(),
+          SubGoalID: sub.SubGoalID,
+          SubGoalNo: sub.SubGoalNo,
+          SubGoalTitle: sub.SubGoalTitle || "",
+          Weightage:
+            sub.Weightage == null ? "" : String(Number(sub.Weightage)),
+        }));
         const existingJointAccountabilities = goal.JointAccountabilities || [];
         setHasExistingJointAccountabilities(
           existingJointAccountabilities.length > 0,
@@ -123,20 +144,13 @@ const EditGoal = () => {
         setJointAccountabilities(
           existingJointAccountabilities.map((item) => ({
             UserID: String(item.UserID),
+            AppliesTo: getAppliesToForSaved(item.SubGoalID, loadedSubGoals),
             ContributionNote: item.ContributionNote || "",
             FirstName: item.FirstName,
             LastName: item.LastName,
           })),
         );
-        setSubGoals(
-          (goal.SubGoals || []).map((sub) => ({
-            SubGoalID: sub.SubGoalID,
-            SubGoalNo: sub.SubGoalNo,
-            SubGoalTitle: sub.SubGoalTitle || "",
-            Weightage:
-              sub.Weightage == null ? "" : String(Number(sub.Weightage)),
-          })),
-        );
+        setSubGoals(loadedSubGoals);
       }
     } catch (err) {
       console.error("Failed to load goal", err);
@@ -180,14 +194,41 @@ const EditGoal = () => {
         currentIndex === index ? { ...item, [name]: value } : item,
       ),
     );
+    setFieldErrors((prev) => {
+      if (!prev.JointAccountabilities) return prev;
+      const next = { ...prev };
+      delete next.JointAccountabilities;
+      return next;
+    });
   };
 
   const addJointAccountability = () => {
     setJointAccountabilities((previous) => [
       ...previous,
-      { UserID: "", ContributionNote: "" },
+      { UserID: "", AppliesTo: MAIN_GOAL, ContributionNote: "" },
     ]);
   };
+
+  const getJointParticipantName = (userId) => {
+    const employee = jointAccountabilityUsers.find(
+      (candidate) => String(candidate.UserID) === String(userId),
+    );
+    const saved = jointAccountabilities.find(
+      (item) => String(item.UserID) === String(userId),
+    );
+    return [
+      (employee || saved)?.FirstName,
+      (employee || saved)?.LastName,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+
+  const jointAccountabilityError = getJointAccountabilityError(
+    jointAccountabilities,
+    subGoals,
+    getJointParticipantName,
+  );
 
   const removeJointAccountability = (index) => {
     setJointAccountabilities((previous) =>
@@ -239,25 +280,26 @@ const EditGoal = () => {
       return;
     }
 
+    if (jointAccountabilityError) {
+      setError(jointAccountabilityError);
+      setFieldErrors({ JointAccountabilities: jointAccountabilityError });
+      return;
+    }
+
     setSubmitting(true);
 
     try {
-      const selectedJointAccountabilities = [
-        ...new Map(
-          jointAccountabilities
-            .filter((item) => item.UserID)
-            .map((item) => [String(item.UserID), item]),
-        ).values(),
-      ];
-      const jointAccountabilityNames = selectedJointAccountabilities
-        .map((item) => {
-          const employee = jointAccountabilityUsers.find(
-            (candidate) => String(candidate.UserID) === String(item.UserID),
-          );
-          return employee
-            ? [employee.FirstName, employee.LastName].filter(Boolean).join(" ")
-            : [item.FirstName, item.LastName].filter(Boolean).join(" ");
-        })
+      // Duplicates are blocked above, so every line with an employee is
+      // sent. The names list (Goals.JointAccountability) holds each person once.
+      const selectedJointAccountabilities = jointAccountabilities.filter(
+        (item) => item.UserID,
+      );
+      const jointAccountabilityNames = [
+        ...new Set(
+          selectedJointAccountabilities.map((item) => String(item.UserID)),
+        ),
+      ]
+        .map(getJointParticipantName)
         .filter(Boolean)
         .join(", ");
       const payload = {
@@ -267,7 +309,11 @@ const EditGoal = () => {
           (hasExistingJointAccountabilities
             ? null
             : formData.JointAccountability || null),
-        JointAccountabilities: selectedJointAccountabilities,
+        JointAccountabilities: selectedJointAccountabilities.map((item) => ({
+          UserID: Number(item.UserID),
+          SubGoalNo: getJointSubGoalNo(item.AppliesTo, subGoals),
+          ContributionNote: item.ContributionNote,
+        })),
         GoalStatus: status,
         // Sub-goal definitions are only sent while they are editable; the
         // backend ignores them in other statuses anyway. SubGoalID lets the
@@ -389,6 +435,7 @@ const EditGoal = () => {
         : [
             ...prev,
             {
+              key: createSubGoalKey(),
               SubGoalNo: prev.length + 1,
               SubGoalTitle: "",
               Weightage: "",
@@ -397,9 +444,17 @@ const EditGoal = () => {
     );
   };
 
+  // Participants on the removed sub-goal must choose again; they never
+  // silently move to another sub-goal.
   const removeSubGoalRow = (index) => {
+    const removedKey = subGoals[index]?.key;
     setSubGoals((prev) => prev.filter((_, i) => i !== index));
+    setJointAccountabilities((prev) =>
+      clearRemovedSubGoalTarget(prev, removedKey),
+    );
   };
+
+  const appliesToOptions = getAppliesToOptions(subGoals);
 
   const subGoalWeightage = getSubGoalWeightageSummary(
     subGoals,
@@ -668,7 +723,7 @@ const EditGoal = () => {
                   </div>
                 ) : (
                   jointAccountabilities.map((item, index) => (
-                    <div key={`${item.UserID || "new"}-${index}`} className="grid grid-cols-1 sm:grid-cols-[1.2fr_1.5fr_auto] gap-2 items-center bg-slate-50 p-2 border border-slate-200 rounded-lg">
+                    <div key={`${item.UserID || "new"}-${index}`} className="grid grid-cols-1 sm:grid-cols-[1.2fr_1.2fr_1.3fr_auto] gap-2 items-center bg-slate-50 p-2 border border-slate-200 rounded-lg">
                       <select
                         name="UserID"
                         value={item.UserID}
@@ -682,16 +737,32 @@ const EditGoal = () => {
                             {[item.FirstName, item.LastName].filter(Boolean).join(" ") || `Employee ${item.UserID}`}
                           </option>
                         )}
-                        {jointAccountabilityUsers.map((employee) => (
-                          <option
-                            key={employee.UserID}
-                            value={employee.UserID}
-                            disabled={jointAccountabilities.some((other, otherIndex) =>
-                              otherIndex !== index && String(other.UserID) === String(employee.UserID),
-                            )}
-                          >
+                        {jointAccountabilityUsers
+                          // The goal owner cannot be their own joint user.
+                          .filter((employee) => String(employee.UserID) !== String(originalGoal?.UserID))
+                          .map((employee) => (
+                          <option key={employee.UserID} value={employee.UserID}>
                             {[employee.FirstName, employee.LastName].filter(Boolean).join(" ")}
                             {employee.Designation ? ` - ${employee.Designation}` : ""}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        name="AppliesTo"
+                        aria-label="Applies to"
+                        value={item.AppliesTo}
+                        onChange={(event) => handleJointAccountabilityChange(index, event)}
+                        className={`w-full px-2 py-1.5 border rounded text-xs bg-white focus:border-slate-800 focus:outline-none ${item.AppliesTo === "" ? "border-red-400 text-red-700" : "border-slate-300 text-slate-800"}`}
+                      >
+                        {item.AppliesTo === "" && (
+                          <option value="" disabled>
+                            Sub-goal removed - choose again
+                          </option>
+                        )}
+                        {appliesToOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            Applies to: {option.label}
                           </option>
                         ))}
                       </select>
@@ -716,6 +787,11 @@ const EditGoal = () => {
                       </button>
                     </div>
                   ))
+                )}
+                {(fieldErrors.JointAccountabilities || jointAccountabilityError) && (
+                  <p className="text-red-600 text-xs font-medium" role="alert">
+                    {fieldErrors.JointAccountabilities || jointAccountabilityError}
+                  </p>
                 )}
               </div>
             </div>
@@ -760,7 +836,7 @@ const EditGoal = () => {
             )}
             {subGoals.map((sub, index) => (
               <div
-                key={index}
+                key={sub.key || index}
                 className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2"
               >
                 <div className="flex justify-between items-center">

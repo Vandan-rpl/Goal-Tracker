@@ -24,6 +24,14 @@ import {
   getManagerHodApprovalWindow,
 } from "../../utils/fiscalQuarter";
 import { formatDisplayDate } from "../../utils/dateTime";
+import { formatJointTarget } from "../../utils/jointAccountability";
+
+const jointStatusClass = (status) =>
+  status === "Accepted"
+    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+    : status === "Declined"
+      ? "bg-rose-50 text-rose-800 border-rose-200"
+      : "bg-amber-50 text-amber-800 border-amber-200";
 
 const ViewGoal = () => {
   const { id } = useParams();
@@ -126,6 +134,25 @@ const ViewGoal = () => {
     normalizedRole,
   );
   const isJointParticipant = goal?.IsJointParticipant === true && !isGoalOwner;
+  // The requester's joint rows; older responses carry only the one row.
+  const jointAssignments =
+    goal?.JointAssignments?.length > 0
+      ? goal.JointAssignments
+      : goal?.JointAccountabilityID
+        ? [
+            {
+              JointAccountabilityID: goal.JointAccountabilityID,
+              SubGoalNo: null,
+              SubGoalTitle: null,
+              Status: goal.JointStatus,
+              ContributionNote: goal.ContributionNote,
+            },
+          ]
+        : [];
+  // A main-goal joint user keeps the original single-request banner.
+  const isMainGoalJoint = jointAssignments.some(
+    (assignment) => assignment.SubGoalNo == null && assignment.SubGoalID == null,
+  );
 
   const canShowApproveReject =
     goal &&
@@ -279,14 +306,27 @@ const ViewGoal = () => {
     }
   };
 
-  const handleJointStatusUpdate = async (status) => {
+  // Accept / decline one of the requester's joint rows (main goal or a
+  // sub-goal).
+  const handleJointStatusUpdate = async (jointAccountabilityId, status) => {
     try {
       setJointActionLoading(true);
       await api.patch(
-        `/goals/joint-accountability/${goal.JointAccountabilityID}/status`,
+        `/goals/joint-accountability/${jointAccountabilityId}/status`,
         { status },
       );
-      setGoal((previous) => ({ ...previous, JointStatus: status }));
+      setGoal((previous) => ({
+        ...previous,
+        JointStatus:
+          previous.JointAccountabilityID === jointAccountabilityId
+            ? status
+            : previous.JointStatus,
+        JointAssignments: (previous.JointAssignments || []).map((assignment) =>
+          assignment.JointAccountabilityID === jointAccountabilityId
+            ? { ...assignment, Status: status }
+            : assignment,
+        ),
+      }));
     } catch (err) {
       alert(err.response?.data?.message || "Unable to update your invitation.");
     } finally {
@@ -468,41 +508,121 @@ const ViewGoal = () => {
                       .join(" ") || "Unknown"}
                   </span>
                 </p>
+                {goal.IsSubGoalJointOnly && (
+                  <p className="text-xs text-slate-600 mt-1">
+                    You are a joint user on the sub-goal(s) below only. The
+                    goal is shown for context; it is read-only.
+                  </p>
+                )}
               </div>
-              <span className="text-xs font-semibold text-sky-900 bg-white border border-sky-200 rounded-lg px-3 py-1.5">
-                {goal.JointStatus || "Pending"}
-              </span>
+              {isMainGoalJoint && (
+                <span className="text-xs font-semibold text-sky-900 bg-white border border-sky-200 rounded-lg px-3 py-1.5">
+                  {goal.JointStatus || "Pending"}
+                </span>
+              )}
             </div>
-            {goal.JointStatus === "Pending" && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleJointStatusUpdate("Accepted")}
-                  disabled={jointActionLoading}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50"
-                >
-                  Accept
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleJointStatusUpdate("Declined")}
-                  disabled={jointActionLoading}
-                  className="px-4 py-2 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-sm font-semibold disabled:opacity-50"
-                >
-                  Decline
-                </button>
+            {isMainGoalJoint ? (
+              <>
+                {goal.JointStatus === "Pending" && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleJointStatusUpdate(goal.JointAccountabilityID, "Accepted")
+                      }
+                      disabled={jointActionLoading}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50"
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleJointStatusUpdate(goal.JointAccountabilityID, "Declined")
+                      }
+                      disabled={jointActionLoading}
+                      className="px-4 py-2 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-sm font-semibold disabled:opacity-50"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                )}
+                {goal.ContributionNote && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Your contribution
+                    </p>
+                    <p className="text-sm text-slate-700 whitespace-pre-wrap">
+                      {goal.ContributionNote}
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : jointAssignments.map((assignment) => (
+              <div
+                key={assignment.JointAccountabilityID}
+                className="bg-white border border-sky-200 rounded-xl p-4 space-y-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <p className="text-sm text-slate-800">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Request for:{" "}
+                    </span>
+                    <span className="font-semibold">
+                      {formatJointTarget(
+                        assignment.SubGoalNo,
+                        assignment.SubGoalTitle,
+                      )}
+                    </span>
+                  </p>
+                  <span
+                    className={`text-xs font-semibold border rounded-lg px-3 py-1.5 ${jointStatusClass(assignment.Status)}`}
+                  >
+                    {assignment.Status || "Pending"}
+                  </span>
+                </div>
+                {assignment.Status === "Pending" && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleJointStatusUpdate(
+                          assignment.JointAccountabilityID,
+                          "Accepted",
+                        )
+                      }
+                      disabled={jointActionLoading}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50"
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleJointStatusUpdate(
+                          assignment.JointAccountabilityID,
+                          "Declined",
+                        )
+                      }
+                      disabled={jointActionLoading}
+                      className="px-4 py-2 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-sm font-semibold disabled:opacity-50"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                )}
+                {assignment.ContributionNote && (
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Your contribution
+                    </p>
+                    <p className="text-sm text-slate-700 whitespace-pre-wrap">
+                      {assignment.ContributionNote}
+                    </p>
+                  </div>
+                )}
               </div>
-            )}
-            {goal.ContributionNote && (
-              <div className="space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Your contribution
-                </p>
-                <p className="text-sm text-slate-700 whitespace-pre-wrap">
-                  {goal.ContributionNote}
-                </p>
-              </div>
-            )}
+            ))}
           </section>
         )}
 
@@ -560,24 +680,38 @@ const ViewGoal = () => {
           )}
 
           {/* Key Metrics Grid */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200/80 hover:border-indigo-300 transition-all duration-300">
-              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">
-                Weightage
-              </span>
-              <div className="text-2xl font-black text-indigo-600 mt-2">
-                {goal.Weightage}%
+          {/* A sub-goal-only joint user does not see the main goal's
+              weightage; their timeline shows the goal's start and end. */}
+          <div
+            className={`grid gap-4 ${goal.IsSubGoalJointOnly ? "grid-cols-1" : "grid-cols-2"}`}
+          >
+            {!goal.IsSubGoalJointOnly && (
+              <div className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200/80 hover:border-indigo-300 transition-all duration-300">
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">
+                  Weightage
+                </span>
+                <div className="text-2xl font-black text-indigo-600 mt-2">
+                  {goal.Weightage}%
+                </div>
               </div>
-            </div>
+            )}
             <div className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200/80 hover:border-indigo-300 transition-all duration-300">
               <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">
                 Timeline
               </span>
-              <div className="text-sm font-bold text-slate-800 mt-3 truncate">
-                {goal.Timeline
-                  ? formatDisplayDate(goal.Timeline)
-                  : "N/A"}
-              </div>
+              {goal.IsSubGoalJointOnly ? (
+                <div className="text-sm font-bold text-slate-800 mt-3">
+                  {formatDisplayDate(goal.StartDate, "N/A")}
+                  <span className="text-slate-400 font-semibold"> to </span>
+                  {formatDisplayDate(goal.Timeline, "N/A")}
+                </div>
+              ) : (
+                <div className="text-sm font-bold text-slate-800 mt-3 truncate">
+                  {goal.Timeline
+                    ? formatDisplayDate(goal.Timeline)
+                    : "N/A"}
+                </div>
+              )}
             </div>
           </div>
 
@@ -590,7 +724,37 @@ const ViewGoal = () => {
             </div>
           )}
 
-          {goal.JointAccountability && (
+          {/* Owner and approvers: every joint user with what they apply to. */}
+          {goal.JointAccountabilities?.length > 0 ? (
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm space-y-2">
+              <span className="font-bold text-slate-800">
+                Joint Accountability
+              </span>
+              <ul className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
+                {goal.JointAccountabilities.map((ja) => (
+                  <li
+                    key={ja.JointAccountabilityID}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <span className="text-slate-800">
+                      <span className="font-semibold">
+                        {[ja.FirstName, ja.LastName].filter(Boolean).join(" ")}
+                      </span>
+                      <span className="text-slate-500">
+                        {" "}
+                        · {formatJointTarget(ja.SubGoalNo, ja.SubGoalTitle)}
+                      </span>
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold border rounded-md px-2 py-0.5 ${jointStatusClass(ja.Status)}`}
+                    >
+                      {ja.Status || "Pending"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : goal.JointAccountability && (
             <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
               <span className="font-bold text-slate-800">
                 Joint Accountability:{" "}
@@ -615,6 +779,47 @@ const ViewGoal = () => {
               <ul className="divide-y divide-slate-200 border border-slate-200 rounded-2xl bg-white overflow-hidden">
                 {subGoals.map((subGoal) => {
                   const isDone = subGoal.Status === "Completed";
+                  // Sub-goal joint user: the sub-goal's details with a
+                  // read-only status (only the owner ticks sub-goals).
+                  if (goal.IsSubGoalJointOnly) {
+                    return (
+                      <li key={subGoal.SubGoalID} className="px-4 py-3 space-y-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <span className="text-sm font-semibold text-slate-800">
+                            {formatJointTarget(
+                              subGoal.SubGoalNo,
+                              subGoal.SubGoalTitle,
+                            )}
+                          </span>
+                          <span
+                            className={`text-[11px] font-semibold border rounded-md px-2 py-0.5 ${
+                              isDone
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-amber-50 text-amber-800 border-amber-200"
+                            }`}
+                          >
+                            {subGoal.Status || "Pending"}
+                          </span>
+                        </div>
+                        {subGoal.SubGoalDescription && (
+                          <p className="text-sm text-slate-600 whitespace-pre-wrap">
+                            {subGoal.SubGoalDescription}
+                          </p>
+                        )}
+                        <dl className="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                          <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Weightage
+                          </dt>
+                          <dd className="text-slate-800">
+                            {subGoal.Weightage !== null &&
+                            subGoal.Weightage !== undefined
+                              ? `${subGoal.Weightage}%`
+                              : "N/A"}
+                          </dd>
+                        </dl>
+                      </li>
+                    );
+                  }
                   return (
                     <li key={subGoal.SubGoalID}>
                       <label
