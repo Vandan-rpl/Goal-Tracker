@@ -1470,11 +1470,13 @@ const getGoalById = async (req, res) => {
       success: true,
       data: {
         ...(isSubGoalJointOnly ? goalWithoutWeightage : goal),
-        // The names of every joint user (other sub-goals included) are not
-        // shown to a sub-goal-only joint user.
-        JointAccountability: isSubGoalJointOnly
-          ? null
-          : goal.JointAccountability,
+        // Joint users who cannot manage the joint list (main-goal and
+        // sub-goal joint users) get no joint names: the page already shows
+        // them the goal owner at the top.
+        JointAccountability:
+          isJointParticipant && !canManageJointAccountabilities
+            ? null
+            : goal.JointAccountability,
         IsGoalOwner: Number(requesterUserId) === Number(goal.UserID),
         SubGoals: isSubGoalJointOnly
           ? subGoalsResult.recordset.filter((subGoal) =>
