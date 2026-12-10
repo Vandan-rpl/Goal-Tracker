@@ -17,6 +17,7 @@ import {
   getTodayKey,
 } from "../../utils/taskStatus";
 import DateInput from "../../components/DateInput/DateInput";
+import MonthInput from "../../components/MonthInput/MonthInput";
 
 const EMPTY_FILTERS = { status: "", priority: "", dueFrom: "", dueTo: "", source: "", project: "" };
 
@@ -160,32 +161,26 @@ const MyTasks = () => {
         <>
           <div>
             <label htmlFor="my-task-from-month" className={filterLabelClass}>From Month</label>
-            <input
+            <MonthInput
               id="my-task-from-month"
-              type="month"
               value={fromMonth}
-              max={toMonth}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (!value) return;
-                setFromMonth(value);
+              max={currentMonth}
+              onChange={(value) => {
+                const next = value > currentMonth ? currentMonth : value;
+                setFromMonth(next);
                 // Keep the range valid: a later From moves To with it.
-                if (value > toMonth) setToMonth(value > currentMonth ? currentMonth : value);
+                if (next > toMonth) setToMonth(next);
               }}
               className={selectClass}
             />
           </div>
           <div>
             <label htmlFor="my-task-to-month" className={filterLabelClass}>To Month</label>
-            <input
+            <MonthInput
               id="my-task-to-month"
-              type="month"
               value={toMonth}
-              min={fromMonth}
               max={currentMonth}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (!value) return;
+              onChange={(value) => {
                 const next = value > currentMonth ? currentMonth : value;
                 setToMonth(next);
                 // An earlier To moves From with it.

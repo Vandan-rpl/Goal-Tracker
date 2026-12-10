@@ -2794,6 +2794,41 @@ const getSheetGoalAccessError = async (
   };
 };
 
+// One saved goal as a sheet row, with its sub-goals and joint employees.
+const toSheetGoal = async (goal) => {
+  const [subGoals, jointAccountabilities] = await Promise.all([
+    goalModel.getSubGoalsByGoalId(goal.GoalID),
+    jointAccountabilityModel.getJointAccountabilitiesByGoalId(goal.GoalID),
+  ]);
+  return {
+    GoalID: goal.GoalID,
+    GoalNumber: goal.GoalNumber,
+    GoalTitle: goal.GoalTitle,
+    GoalDescription: goal.GoalDescription,
+    Measurability: goal.Measurability,
+    Weightage: goal.Weightage,
+    Priority: goal.Priority,
+    StartDate: toDateKey(goal.StartDate),
+    Timeline: toDateKey(goal.Timeline),
+    ValidationSource: goal.ValidationSource,
+    CrossFunctionalGoal: Boolean(goal.CrossFunctionalGoal),
+    GoalCategory: goal.GoalCategory,
+    SubGoals: subGoals
+      .sort((a, b) => Number(a.SubGoalNo) - Number(b.SubGoalNo))
+      .map((subGoal) => ({
+        SubGoalID: subGoal.SubGoalID,
+        SubGoalNo: subGoal.SubGoalNo,
+        SubGoalTitle: subGoal.SubGoalTitle,
+        Weightage: subGoal.Weightage,
+      })),
+    JointAccountabilities: jointAccountabilities.map((ja) => ({
+      UserID: ja.UserID,
+      SubGoalID: ja.SubGoalID ?? null,
+      ContributionNote: ja.ContributionNote,
+    })),
+  };
+};
+
 // 6. Load the user's Draft goals for one quarter (Add Goal sheet): the
 // requested ?quarter, which must be open for entry, or else the first open
 // quarter, or else the normal target quarter.
@@ -2833,40 +2868,7 @@ const getGoalSheet = async (req, res) => {
       (goal) => goal.GoalStatus !== "Draft",
     );
 
-    const goals = await Promise.all(
-      drafts.map(async (goal) => {
-        const [subGoals, jointAccountabilities] = await Promise.all([
-          goalModel.getSubGoalsByGoalId(goal.GoalID),
-          jointAccountabilityModel.getJointAccountabilitiesByGoalId(goal.GoalID),
-        ]);
-        return {
-          GoalID: goal.GoalID,
-          GoalTitle: goal.GoalTitle,
-          GoalDescription: goal.GoalDescription,
-          Measurability: goal.Measurability,
-          Weightage: goal.Weightage,
-          Priority: goal.Priority,
-          StartDate: toDateKey(goal.StartDate),
-          Timeline: toDateKey(goal.Timeline),
-          ValidationSource: goal.ValidationSource,
-          CrossFunctionalGoal: Boolean(goal.CrossFunctionalGoal),
-          GoalCategory: goal.GoalCategory,
-          SubGoals: subGoals
-            .sort((a, b) => Number(a.SubGoalNo) - Number(b.SubGoalNo))
-            .map((subGoal) => ({
-              SubGoalID: subGoal.SubGoalID,
-              SubGoalNo: subGoal.SubGoalNo,
-              SubGoalTitle: subGoal.SubGoalTitle,
-              Weightage: subGoal.Weightage,
-            })),
-          JointAccountabilities: jointAccountabilities.map((ja) => ({
-            UserID: ja.UserID,
-            SubGoalID: ja.SubGoalID ?? null,
-            ContributionNote: ja.ContributionNote,
-          })),
-        };
-      }),
-    );
+    const goals = await Promise.all(drafts.map(toSheetGoal));
 
     return res.status(200).json({
       success: true,
@@ -3383,6 +3385,422 @@ const saveGoalSheet = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Internal server error while saving goals. No goals were saved.",
+      errors: error.message,
+    });
+  }
+};
+
+// Rejected goals sheet: when several of a quarter's goals are rejected, the
+// owner revises them together and resubmits them in one go, so the 100%
+// check runs on the whole set (resubmitting one at a time cannot reach 100%
+// while another goal of the quarter is still rejected). Not tied to the
+// goal-entry window, same as resubmitting a single rejected goal.
+const REJECTED_SHEET_STATUSES = ["Rejected", "Submitted"];
+
+// Quarters in which the user has Rejected goals, oldest first.
+const getRejectedGoalQuarterList = async (pool, userId) => {
+  const result = await pool.request().input("UserID", sql.Int, userId).query(`
+      SELECT Quarter, COUNT(*) AS RejectedCount, MAX(QuarterEndDate) AS QuarterEndDate
+      FROM dbo.Goals
+      WHERE UserID = @UserID
+        AND GoalStatus = 'Rejected'
+        AND Quarter IS NOT NULL
+      GROUP BY Quarter
+      ORDER BY MAX(QuarterEndDate), Quarter
+    `);
+  return result.recordset.map((row) => ({
+    quarter: row.Quarter,
+    count: Number(row.RejectedCount),
+  }));
+};
+
+// GET /goals/rejected-sheet?quarter=: the user's Rejected goals for one
+// quarter (default: the oldest quarter that has any), and the weightage
+// already used by that quarter's active goals.
+const getRejectedGoalSheet = async (req, res) => {
+  const userId = req.user?.UserID || req.user?.userId;
+
+  try {
+    const pool = await poolPromise;
+    const rejectedQuarters = await getRejectedGoalQuarterList(pool, userId);
+    const requestedQuarter = String(req.query?.quarter ?? "").trim();
+    const quarter = requestedQuarter || rejectedQuarters[0]?.quarter || null;
+
+    if (!quarter) {
+      return res.status(200).json({
+        success: true,
+        message: "You have no rejected goals.",
+        data: { rejectedQuarters, quarter: null, goals: [] },
+      });
+    }
+
+    const bounds = getFiscalQuarterBoundsFromLabel(quarter);
+    if (!bounds) {
+      return res.status(400).json({
+        success: false,
+        message: `${quarter} is not a valid quarter.`,
+      });
+    }
+
+    const result = await pool
+      .request()
+      .input("UserID", sql.Int, userId)
+      .input("Quarter", sql.VarChar, bounds.label).query(`
+        SELECT GoalID, GoalNumber, GoalTitle, GoalDescription, Measurability,
+               Weightage, Priority, StartDate, Timeline,
+               ValidationSource, CrossFunctionalGoal,
+               GoalCategory, GoalStatus
+        FROM dbo.Goals
+        WHERE UserID = @UserID
+          AND Quarter = @Quarter
+        ORDER BY GoalNumber, GoalID
+      `);
+
+    const rejected = result.recordset.filter(
+      (goal) => goal.GoalStatus === "Rejected",
+    );
+    const otherGoals = result.recordset.filter(
+      (goal) => goal.GoalStatus !== "Rejected",
+    );
+    const goals = await Promise.all(rejected.map(toSheetGoal));
+
+    return res.status(200).json({
+      success: true,
+      message: "Rejected goals fetched successfully.",
+      data: {
+        rejectedQuarters,
+        quarter: bounds.label,
+        startDate: bounds.startKey,
+        endDate: bounds.endKey,
+        // Weightage used by the quarter's goals that are submitted, under
+        // approval or approved (not Draft, Rejected or Cancelled).
+        allocatedWeightage: getActiveWeightageHundredths(otherGoals) / 100,
+        goals,
+      },
+    });
+  } catch (error) {
+    console.error("Get Rejected Goal Sheet Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error while fetching rejected goals.",
+      errors: error.message,
+    });
+  }
+};
+
+// PUT /goals/rejected-sheet  body: { Quarter, GoalStatus, Goals }
+// GoalStatus "Rejected" saves the changes and keeps the goals rejected;
+// "Submitted" resubmits them all, once the quarter totals exactly 100%.
+// All or nothing.
+const saveRejectedGoalSheet = async (req, res) => {
+  const userId = req.user?.UserID || req.user?.userId;
+  const { GoalStatus, Goals, Quarter } = req.body || {};
+
+  if (!REJECTED_SHEET_STATUSES.includes(GoalStatus)) {
+    return res.status(400).json({
+      success: false,
+      message: "Rejected goals can only be saved or resubmitted for approval.",
+    });
+  }
+
+  const bounds = getFiscalQuarterBoundsFromLabel(String(Quarter ?? "").trim());
+  if (!bounds) {
+    return res.status(400).json({
+      success: false,
+      message: "The quarter of the rejected goals is missing. Reload the page.",
+    });
+  }
+
+  if (!Array.isArray(Goals) || Goals.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "There are no rejected goals to save.",
+    });
+  }
+
+  const rows = Goals.map((goal) => ({
+    goal,
+    GoalID:
+      goal?.GoalID === undefined || goal?.GoalID === null || goal?.GoalID === ""
+        ? null
+        : Number(goal.GoalID),
+    startDateKey: toDateKey(goal?.StartDate),
+    timelineKey: toDateKey(goal?.Timeline),
+    validSubGoals: getTitledSubGoals(goal?.SubGoals),
+  }));
+
+  const seenGoalIds = new Set();
+  const rowErrors = rows.map((row) => {
+    const errors = getGoalSheetRowErrors(row, bounds, userId) || {};
+    if (!row.GoalID) {
+      errors.GoalID = "Only rejected goals can be saved here. Reload the page.";
+    } else if (seenGoalIds.has(row.GoalID)) {
+      errors.GoalID = "This goal appears more than once in the sheet.";
+    }
+    if (row.GoalID) seenGoalIds.add(row.GoalID);
+    return Object.keys(errors).length > 0 ? errors : null;
+  });
+  if (rowErrors.some(Boolean)) {
+    return sendGoalSheetRowErrors(
+      res,
+      rowErrors,
+      "Some goals have errors. Fix the highlighted cells and try again.",
+    );
+  }
+
+  const pool = await poolPromise;
+  const transaction = new sql.Transaction(pool);
+
+  try {
+    await transaction.begin();
+
+    const quarterGoals = await lockUserQuarterGoals(
+      transaction,
+      userId,
+      bounds.label,
+    );
+    const quarterGoalsById = new Map(
+      quarterGoals.map((goal) => [Number(goal.GoalID), goal]),
+    );
+
+    // Every row must still be one of this user's Rejected goals in the quarter.
+    for (let index = 0; index < rows.length; index++) {
+      const existing = quarterGoalsById.get(rows[index].GoalID);
+      if (existing?.GoalStatus === "Rejected") continue;
+
+      await transaction.rollback();
+      const message = existing
+        ? `This goal is already ${getGoalStatusLabel(existing.GoalStatus)}; only Rejected goals can be saved here. Reload the page.`
+        : `This goal is not one of your rejected ${bounds.label} goals. Reload the page.`;
+      const accessErrors = rows.map(() => null);
+      accessErrors[index] = { GoalID: message };
+      return sendGoalSheetRowErrors(res, accessErrors, `Goal ${index + 1}: ${message}`);
+    }
+
+    const otherQuarterGoals = quarterGoals.filter(
+      (goal) => !seenGoalIds.has(Number(goal.GoalID)),
+    );
+
+    if (GoalStatus === "Submitted") {
+      const otherGoalCount = otherQuarterGoals.filter(
+        (goal) => !["Rejected", "Cancelled"].includes(goal.GoalStatus),
+      ).length;
+      if (otherGoalCount + rows.length > MAX_GOALS_PER_QUARTER) {
+        await transaction.rollback();
+        const message = `A maximum of ${MAX_GOALS_PER_QUARTER} goals can be active per quarter. ${bounds.label} already has ${otherGoalCount}, so ${Math.max(0, MAX_GOALS_PER_QUARTER - otherGoalCount)} more can be resubmitted.`;
+        return res.status(400).json({
+          success: false,
+          message,
+          errors: { GoalCount: message },
+        });
+      }
+
+      // SMART criteria, as when resubmitting a single goal.
+      const smartErrors = await Promise.all(
+        rows.map(async ({ goal, GoalID, startDateKey, timelineKey }) => {
+          const existing = quarterGoalsById.get(GoalID);
+          const { valid, errors } = await validateSmartGoal(
+            {
+              GoalTitle: goal.GoalTitle,
+              GoalDescription:
+                goal.GoalDescription !== undefined
+                  ? goal.GoalDescription
+                  : existing.GoalDescription,
+              Measurability:
+                goal.Measurability !== undefined
+                  ? goal.Measurability
+                  : existing.Measurability,
+              Weightage: goal.Weightage,
+              GoalCategory:
+                goal.GoalCategory !== undefined
+                  ? goal.GoalCategory
+                  : existing.GoalCategory,
+              Timeline: timelineKey,
+              CreatedDate: getTimeBoundBaseline(
+                bounds.label,
+                startDateKey,
+                existing.CreatedDate,
+              ),
+            },
+            { pool, userId, excludeGoalId: GoalID },
+          );
+          return valid ? null : errors;
+        }),
+      );
+      if (smartErrors.some(Boolean)) {
+        await transaction.rollback();
+        return sendGoalSheetRowErrors(
+          res,
+          smartErrors,
+          "Some goals do not meet the SMART criteria required for submission.",
+        );
+      }
+
+      const otherActiveHundredths = getActiveWeightageHundredths(otherQuarterGoals);
+      const sheetHundredths = rows.reduce(
+        (total, { goal }) => total + toWeightageHundredths(goal.Weightage),
+        0,
+      );
+      const totalHundredths = otherActiveHundredths + sheetHundredths;
+      if (totalHundredths !== FULL_ALLOCATION_HUNDREDTHS) {
+        await transaction.rollback();
+        const message = `Your other ${bounds.label} goals total ${formatWeightageHundredths(otherActiveHundredths)}% and the rejected goals ${formatWeightageHundredths(sheetHundredths)}%, so the quarter would total ${formatWeightageHundredths(totalHundredths)}%. It must be exactly 100.00% to resubmit.`;
+        return res.status(400).json({
+          success: false,
+          message,
+          errors: { Weightage: message },
+        });
+      }
+    }
+
+    const savedGoals = [];
+
+    for (const { goal, GoalID, startDateKey, timelineKey, validSubGoals } of rows) {
+      const existing = quarterGoalsById.get(GoalID);
+      // Goal number and quarter stay as they are, as in a single-goal edit.
+      const values = {
+        GoalNumber: existing.GoalNumber,
+        GoalTitle: String(goal.GoalTitle).trim(),
+        GoalDescription:
+          goal.GoalDescription !== undefined
+            ? goal.GoalDescription || null
+            : existing.GoalDescription ?? null,
+        Measurability:
+          goal.Measurability !== undefined
+            ? goal.Measurability || null
+            : existing.Measurability ?? null,
+        JointAccountability: goal.JointAccountability || null,
+        Weightage: Number(goal.Weightage),
+        Priority: goal.Priority,
+        StartDate: startDateKey,
+        Timeline: timelineKey,
+        ValidationSource:
+          goal.ValidationSource !== undefined
+            ? goal.ValidationSource || null
+            : existing.ValidationSource ?? null,
+        CrossFunctionalGoal:
+          goal.CrossFunctionalGoal !== undefined
+            ? goal.CrossFunctionalGoal
+              ? 1
+              : 0
+            : existing.CrossFunctionalGoal
+              ? 1
+              : 0,
+        GoalCategory:
+          goal.GoalCategory !== undefined
+            ? goal.GoalCategory || null
+            : existing.GoalCategory ?? null,
+      };
+
+      await new sql.Request(transaction)
+        .input("GoalID", sql.BigInt, GoalID)
+        .input("GoalTitle", sql.NVarChar, values.GoalTitle)
+        .input("GoalDescription", sql.NVarChar, values.GoalDescription)
+        .input("Measurability", sql.NVarChar, values.Measurability)
+        .input("JointAccountability", sql.NVarChar, values.JointAccountability)
+        .input("Weightage", sql.Decimal(5, 2), values.Weightage)
+        .input("Priority", sql.VarChar, values.Priority)
+        .input("StartDate", sql.Date, values.StartDate)
+        .input("Timeline", sql.Date, values.Timeline)
+        .input("ValidationSource", sql.NVarChar, values.ValidationSource)
+        .input("CrossFunctionalGoal", sql.Bit, values.CrossFunctionalGoal)
+        .input("GoalCategory", sql.NVarChar, values.GoalCategory)
+        .input("GoalStatus", sql.VarChar, GoalStatus).query(`
+          UPDATE dbo.Goals SET
+              GoalTitle = @GoalTitle, GoalDescription = @GoalDescription,
+              Measurability = @Measurability, JointAccountability = @JointAccountability, Weightage = @Weightage,
+              Priority = @Priority, StartDate = @StartDate, Timeline = @Timeline,
+              ValidationSource = @ValidationSource,
+              CrossFunctionalGoal = @CrossFunctionalGoal, GoalCategory = @GoalCategory,
+              GoalStatus = @GoalStatus,
+              SubmittedDate = CASE WHEN @GoalStatus = 'Submitted' THEN GETDATE() ELSE SubmittedDate END,
+              ModifiedDate = GETDATE()
+          WHERE GoalID = @GoalID AND GoalStatus = 'Rejected'
+        `);
+
+      const { oldValues, newValues } = buildGoalDiff(existing, {
+        ...values,
+        GoalStatus,
+      });
+      const changedFields = Object.keys(oldValues);
+      if (changedFields.length > 0) {
+        await logGoalHistory(
+          transaction,
+          GoalID,
+          "UPDATE",
+          JSON.stringify(oldValues),
+          JSON.stringify(newValues),
+          `Updated: ${changedFields.join(", ")}`,
+          userId,
+        );
+      }
+
+      const subGoalIds = await replaceSubGoals(transaction, GoalID, validSubGoals);
+      await jointAccountabilityModel.syncJointAccountabilities(
+        GoalID,
+        resolveJointAccountabilities(goal.JointAccountabilities, subGoalIds),
+        transaction,
+      );
+
+      savedGoals.push({
+        GoalID,
+        GoalTitle: values.GoalTitle,
+        SubGoalIDs: subGoalIds,
+      });
+    }
+
+    await transaction.commit();
+
+    for (const savedGoal of savedGoals) {
+      await notifyJointAccountabilityUsers(savedGoal.GoalID, userId);
+    }
+
+    let notifiedGoals = 0;
+    if (GoalStatus === "Submitted") {
+      for (const savedGoal of savedGoals) {
+        try {
+          const notifiedApprovers = await notifyGoalHierarchy(
+            userId,
+            savedGoal.GoalID,
+            savedGoal.GoalTitle,
+            GoalStatus,
+          );
+          if (notifiedApprovers.length > 0) notifiedGoals += 1;
+        } catch (notificationError) {
+          // The goals are already resubmitted; a notification outage should
+          // not report the request as failed.
+          console.error(
+            `[NOTIF FAILED] saveRejectedGoalSheet notification. goalId=${savedGoal.GoalID}:`,
+            notificationError,
+          );
+        }
+      }
+    }
+
+    const goalCountLabel = `${savedGoals.length} goal${savedGoals.length === 1 ? "" : "s"}`;
+    return res.status(200).json({
+      success: true,
+      message:
+        GoalStatus === "Submitted"
+          ? notifiedGoals > 0
+            ? `${goalCountLabel} resubmitted and your reporting hierarchy has been notified.`
+            : `${goalCountLabel} resubmitted successfully.`
+          : `${goalCountLabel} saved. They stay rejected until you resubmit them.`,
+      data: {
+        quarter: bounds.label,
+        goals: savedGoals.map(({ GoalID, SubGoalIDs }) => ({ GoalID, SubGoalIDs })),
+      },
+    });
+  } catch (error) {
+    if (transaction._aborted === false && transaction._acquiredConnection) {
+      try {
+        await transaction.rollback();
+      } catch (rbErr) {}
+    }
+    console.error("Save Rejected Goal Sheet Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error while saving rejected goals. No goals were saved.",
       errors: error.message,
     });
   }
@@ -5065,6 +5483,8 @@ module.exports = {
   createGoal,
   getGoalSheet,
   saveGoalSheet,
+  getRejectedGoalSheet,
+  saveRejectedGoalSheet,
   downloadGoalSheetTemplate,
   importGoalSheet,
   updateGoal,

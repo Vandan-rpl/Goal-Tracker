@@ -108,6 +108,18 @@ const EditGoal = () => {
           );
           return;
         }
+        // The owner's Rejected goals are revised and resubmitted on the
+        // Rejected Goals sheet, next to the quarter's other rejected goals,
+        // so the quarter's 100% total can be reached.
+        if (goal.GoalStatus === "Rejected" && isOwnGoal(goal)) {
+          navigate(
+            goal.Quarter
+              ? `/goals/rejected?quarter=${encodeURIComponent(goal.Quarter)}`
+              : "/goals/rejected",
+            { replace: true },
+          );
+          return;
+        }
         setOriginalGoal({
           IsGoalOwner: goal.IsGoalOwner,
           UserID: goal.UserID,

@@ -13,6 +13,8 @@ const {
     createGoal, 
     getGoalSheet,
     saveGoalSheet,
+    getRejectedGoalSheet,
+    saveRejectedGoalSheet,
     downloadGoalSheetTemplate,
     importGoalSheet,
     updateGoal,
@@ -51,6 +53,11 @@ router.put('/sheet', saveGoalSheet);
 // saves nothing; goal-entry window only).
 router.get('/sheet/template', downloadGoalSheetTemplate);
 router.post('/sheet/import', goalImportUpload, importGoalSheet);
+
+// Rejected goals sheet: revise a quarter's rejected goals together and
+// resubmit them in one go. Keep above the '/:id' routes.
+router.get('/rejected-sheet', getRejectedGoalSheet);
+router.put('/rejected-sheet', saveRejectedGoalSheet);
 
 // Goal Management header: Add Goal availability, and the Add Goal page's
 // pending (overdue / will be brought forward) goals. Keep above the '/:id'

@@ -4,6 +4,7 @@ import TaskWorkbookFrame, {
   taskFilterLabelClass,
 } from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
 import DateInput from "../../components/DateInput/DateInput";
+import MonthInput from "../../components/MonthInput/MonthInput";
 import TaskExcelPanel from "../../components/TaskExcelPanel/TaskExcelPanel";
 import {
   assignTasks,
@@ -354,17 +355,15 @@ const AssignTask = () => {
         <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
           <div className="w-full sm:w-48">
             <label htmlFor="assign-from-month" className={taskFilterLabelClass}>From Month</label>
-            <input
+            <MonthInput
               id="assign-from-month"
-              type="month"
               value={fromMonth}
-              max={toMonth}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (!value) return;
-                setFromMonth(value);
+              max={currentMonth}
+              onChange={(value) => {
+                const next = value > currentMonth ? currentMonth : value;
+                setFromMonth(next);
                 // Keep the range valid: a later From moves To with it.
-                if (value > toMonth) setToMonth(value > currentMonth ? currentMonth : value);
+                if (next > toMonth) setToMonth(next);
                 setSuccess(null);
               }}
               className={taskFilterControlClass}
@@ -372,15 +371,11 @@ const AssignTask = () => {
           </div>
           <div className="w-full sm:w-48">
             <label htmlFor="assign-to-month" className={taskFilterLabelClass}>To Month</label>
-            <input
+            <MonthInput
               id="assign-to-month"
-              type="month"
               value={toMonth}
-              min={fromMonth}
               max={currentMonth}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (!value) return;
+              onChange={(value) => {
                 const next = value > currentMonth ? currentMonth : value;
                 setToMonth(next);
                 // An earlier To moves From with it.
