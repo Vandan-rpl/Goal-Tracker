@@ -37,11 +37,11 @@ const {
  *   Owner, self-added task (AssignedBy NULL): edit Task Name / Priority /
  *     Due Date / Status / User's Remarks, delete.
  *   Owner, assigned task: Status and User's Remarks only.
- *   Business Head: assigns to any active user (grade 303+); view all;
+ *   Business Head: assigns to any active user; view all;
  *     CFO's Remarks on any task; delete on tasks they assigned (no edit:
  *     an assigned task's Name / Priority / Due Date are fixed).
  *   Reporting Manager (Users.ReportingManagerID, not HODID): assigns to
- *     their direct reports (grade 303+); on tasks they assigned: view,
+ *     their direct reports; on tasks they assigned: view,
  *     delete and Manager's Remarks (default "Assigned by Reporting
  *     Manager"), no edit.
  *   Admin: view all (read-only), like All Ideas.
@@ -980,8 +980,8 @@ const assignTask = async (body = {}, user) => {
 };
 
 const assigneeError = (user) => (isBusinessHead(user)
-    ? "Selected employee must be an active user with Task Tracker access (grade 303 and above)."
-    : "Selected employee must be an active direct report of yours with Task Tracker access (grade 303 and above).");
+    ? "Selected employee must be an active user."
+    : "Selected employee must be an active direct report of yours.");
 
 /**
  * Assign several tasks at once (Business Head, Assign Task page).

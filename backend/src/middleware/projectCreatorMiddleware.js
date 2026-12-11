@@ -21,7 +21,7 @@ const loadProjectCreator = async (req, res, next) => {
     }
 };
 
-// verifyToken, the Task Tracker grade gate (303 and above) and
+// verifyToken, the Task Tracker access check (open to all users) and
 // loadProjectCreator, for every task route.
 const verifyTaskUser = [verifyToken, requireTaskAccess, loadProjectCreator];
 

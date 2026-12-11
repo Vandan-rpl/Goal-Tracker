@@ -72,6 +72,11 @@ const noComment = (value, fallback) => (value && String(value).trim()) || fallba
  *   details(goal, context)  extra [label, value] rows; empty values are left out
  *   needsGoal               false = not about one goal (no goal rows, own link)
  *   link(context)           path of the button link when needsGoal is false
+ * Optional, for goal mails (default: the goal is the subject):
+ *   goalSubjectTitle(goal, context)  subject title instead of the goal title
+ *   goalLabel(context)               label of the goal row instead of "Goal"
+ *   detailsUnderGoal                 true = details rows right under the goal
+ *                                    row (before Quarter / Goal owner)
  * `context` is what the caller passed in (e.g. { rating, comment }).
  */
 const GOAL_MAIL_EVENTS = Object.freeze({
@@ -199,19 +204,30 @@ const GOAL_MAIL_EVENTS = Object.freeze({
   // (main goal) or once per sub-goal, when the goal is submitted (or when
   // they are added to an already submitted goal).
   // context: { subGoalNo, subGoalTitle } for a sub-goal, else nothing.
+  // A sub-goal mail is about the sub-goal: its subject, opening line and
+  // note name the sub-goal. Like View Goal for a sub-goal joint user, the
+  // main goal comes first (as "Main goal"), then the sub-goal.
   [GoalMailEvent.JOINT_ACCOUNTABILITY_ADDED]: {
-    purpose: "Joint accountability",
+    purpose: (context) =>
+      context.subGoalNo ? "Joint accountability (sub-goal)" : "Joint accountability",
     actionRequired: true,
+    goalSubjectTitle: (goal, context) =>
+      context.subGoalNo ? context.subGoalTitle || goal.GoalTitle : goal.GoalTitle,
+    goalLabel: (context) => (context.subGoalNo ? "Main goal" : "Goal"),
+    detailsUnderGoal: true,
     message: (goal, context) =>
       context.subGoalNo
-        ? `${goal.OwnerName} has added you to the joint accountability of sub-goal ${context.subGoalNo} of this goal.`
+        ? `${goal.OwnerName} has added you to the joint accountability of a sub-goal of the goal below. ` +
+          "You are accountable only for this sub-goal, not for the entire goal."
         : `${goal.OwnerName} has added you to the joint accountability of this goal.`,
     details: (goal, context) =>
       context.subGoalNo
-        ? [["Applies to", `Sub-goal ${context.subGoalNo} – ${context.subGoalTitle || ""}`]]
+        ? [["Sub-goal", context.subGoalTitle || ""]]
         : [],
-    note: () =>
-      `Action required: please open Joint Goals in ${PORTAL_NAME} to accept or decline this joint accountability.`,
+    note: (context) =>
+      context.subGoalNo
+        ? `Action required: please open Joint Goals in ${PORTAL_NAME} to accept or decline joint accountability for this sub-goal.`
+        : `Action required: please open Joint Goals in ${PORTAL_NAME} to accept or decline this joint accountability.`,
     goalLink: () => "/goals/joint",
     linkText: "Open Joint Goals",
   },
@@ -264,8 +280,11 @@ const formatQuarter = (label) => {
 const buildSubject = (definition, goal, context) => {
   const purpose =
     typeof definition.purpose === "function" ? definition.purpose(context) : definition.purpose;
-  return definition.needsGoal === false
-    ? `${purpose}: ${definition.subjectTitle(context)}`
+  if (definition.needsGoal === false) {
+    return `${purpose}: ${definition.subjectTitle(context)}`;
+  }
+  return definition.goalSubjectTitle
+    ? `${purpose}: ${definition.goalSubjectTitle(goal, context)}`
     : `${purpose}: ${goal.GoalTitle}`;
 };
 
@@ -281,12 +300,16 @@ const buildHtml = (definition, goal, context, recipient, testRecipient) => {
     goal && recipient.userId != null && Number(recipient.userId) === Number(goal.OwnerID);
   const goalRows = goal
     ? [
-        ["Goal", goal.GoalTitle],
+        [definition.goalLabel ? definition.goalLabel(context) : "Goal", goal.GoalTitle],
         ["Quarter", formatQuarter(goal.Quarter)],
         ...(recipientIsOwner ? [] : [["Goal owner", goal.OwnerName]]),
       ]
     : [];
-  const rows = [...goalRows, ...definition.details(goal, context)].filter(
+  const detailRows = definition.details(goal, context);
+  const orderedRows = definition.detailsUnderGoal
+    ? [...goalRows.slice(0, 1), ...detailRows, ...goalRows.slice(1)]
+    : [...goalRows, ...detailRows];
+  const rows = orderedRows.filter(
     ([, value]) => value !== undefined && value !== null && String(value).trim() !== "",
   );
 

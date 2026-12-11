@@ -4,7 +4,6 @@ const { notifyUser } = require("../services/notifyService");
 const { sendTaskMail } = require("../services/taskMailService");
 const logger = require("../utils/logger");
 const { TaskMailEvent, TaskDueReminderStages, TaskStatus } = require("../constants/taskConstants");
-const { goalAccessSql } = require("../utils/goalAccess");
 
 /**
  * ============================================================
@@ -70,7 +69,6 @@ const getTasksDueForStage = async (pool, stage, minDaysLeft) => {
       WHERE t.IsDeleted = 0
         AND t.Status <> @Completed
         AND u.IsActive = 1
-        AND ${goalAccessSql("u")} -- Task Tracker users only (grade 303 and above)
         AND DATEDIFF(DAY, CAST(GETDATE() AS DATE), t.DueDate) > @MinDays
         AND DATEDIFF(DAY, CAST(GETDATE() AS DATE), t.DueDate) <= @MaxDays
         AND NOT EXISTS (

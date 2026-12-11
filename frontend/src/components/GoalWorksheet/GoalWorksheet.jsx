@@ -1,11 +1,14 @@
-import { CalendarDays, Plus, X } from "lucide-react";
+import { Fragment } from "react";
+import { CalendarDays, Info, Plus, X } from "lucide-react";
+import Tooltip from "@mui/material/Tooltip";
 import { formatQuarterLabel } from "../../utils/fiscalQuarter";
+import JointUserSelect from "./JointUserSelect";
 import {
   MAX_SUB_GOALS,
   getSubGoalWeightageSummary,
 } from "../../utils/subGoals";
 import {
-  createJointAccountability,
+  createJointLine,
   createSubGoal,
   GOAL_PRIORITIES,
   formatDateForDisplay,
@@ -19,8 +22,9 @@ import {
 } from "../../utils/goalWorksheet";
 import {
   MAIN_GOAL,
-  clearRemovedSubGoalTarget,
-  getAppliesToOptions,
+  getCellUserIds,
+  removeSubGoalJointLines,
+  setCellUsers,
 } from "../../utils/jointAccountability";
 
 const MIN_GOAL_WEIGHTAGE = 5;
@@ -45,10 +49,16 @@ const COLUMN_HEADINGS = [
   "Weightage (%)",
   "Start Date",
   "End Date",
-  "Sub-goals (% of this goal)",
-  "Joint Accountability",
+  "Sub-goals (optional)",
+  "Joint Accountability (optional)",
   "Actions",
 ];
+
+// Headings that carry an info (i) tooltip.
+const HEADING_INFO = {
+  "Joint Accountability (optional)":
+    "Users added on the entire goal cover all its sub-goals.",
+};
 
 // The scrolling worksheet grid: column letters, headings and the given
 // GoalSheetRow rows.
@@ -102,6 +112,17 @@ export const GoalWorksheet = ({ ariaLabel, children }) => (
               {[0, 1, 2, 3, 4, 5].includes(index) && (
                 <span className="text-red-600"> *</span>
               )}
+              {HEADING_INFO[heading] && (
+                <Tooltip title={HEADING_INFO[heading]} arrow placement="top">
+                  <span
+                    className="ml-1 inline-flex cursor-help align-middle text-slate-500 hover:text-[#2c3e82]"
+                    tabIndex={0}
+                    aria-label={HEADING_INFO[heading]}
+                  >
+                    <Info size={13} aria-hidden="true" />
+                  </span>
+                </Tooltip>
+              )}
             </th>
           ))}
         </tr>
@@ -110,6 +131,10 @@ export const GoalWorksheet = ({ ariaLabel, children }) => (
     </table>
   </div>
 );
+
+// A line in the Sub-goals half of the shared Sub-goals / Joint
+// Accountability cell: its right border is the divider between the columns.
+const subGoalLineClass = `${worksheetLineClass} border-r border-[#d5dce5]`;
 
 const getEmployeeName = (employee) =>
   [employee.FirstName, employee.LastName].filter(Boolean).join(" ");
@@ -185,15 +210,15 @@ const GoalSheetRow = ({
         : [...subGoals, createSubGoal()],
     );
 
-  // Joint lines on the removed sub-goal lose their target and must be set
-  // again (they never silently move to another sub-goal).
+  // The removed sub-goal's Joint Accountability cell and its selections go
+  // with it (they never move to another sub-goal).
   const removeSubGoalRow = (lineKey) => {
     updateSubGoals((subGoals) =>
       subGoals.filter((subGoal) => subGoal.key !== lineKey),
     );
     if (row.JointAccountabilities.some((ja) => ja.AppliesTo === lineKey)) {
       updateJointAccountabilities((accountabilities) =>
-        clearRemovedSubGoalTarget(accountabilities, lineKey),
+        removeSubGoalJointLines(accountabilities, lineKey),
       );
     }
   };
@@ -213,43 +238,63 @@ const GoalSheetRow = ({
       JointAccountabilities: updater(current.JointAccountabilities),
     }));
 
-  const addJointAccountabilityRow = () =>
-    updateJointAccountabilities((accountabilities) => [
-      ...accountabilities,
-      createJointAccountability(),
-    ]);
+  // One Joint Accountability cell per line: target is MAIN_GOAL (the "Main
+  // goal" line) or a sub-goal line's key. Users on the main goal cover every
+  // sub-goal, so they are disabled in the sub-goal cells (setCellUsers also
+  // takes them out of those cells when they are added to the main goal).
+  const mainGoalUserIds = new Set(
+    getCellUserIds(row.JointAccountabilities, MAIN_GOAL),
+  );
 
-  const removeJointAccountabilityRow = (lineKey) =>
-    updateJointAccountabilities((accountabilities) =>
-      accountabilities.filter(
-        (accountability) => accountability.key !== lineKey,
-      ),
+  const getJointEmployeeName = (userId) => {
+    const savedLine = row.JointAccountabilities.find(
+      (ja) => String(ja.UserID) === String(userId) && ja.EmployeeName,
     );
-
-  const handleJointAccountabilityChange = (lineKey, e) => {
-    const { name, value } = e.target;
-    updateJointAccountabilities((accountabilities) =>
-      accountabilities.map((accountability) =>
-        accountability.key === lineKey
-          ? { ...accountability, [name]: value }
-          : accountability,
-      ),
-    );
-  };
-
-  // Options follow the row's current sub-goal lines, so they update live as
-  // sub-goals are added, removed or renamed.
-  const appliesToOptions = getAppliesToOptions(row.SubGoals);
-  const getAppliesToLabel = (ja) =>
-    appliesToOptions.find((option) => option.value === ja.AppliesTo)?.label ||
-    "Main Goal";
-
-  const getJointEmployeeName = (ja) => {
-    if (ja.EmployeeName) return ja.EmployeeName;
+    if (savedLine) return savedLine.EmployeeName;
     const employee = jointAccountabilityUsers.find(
-      (candidate) => String(candidate.UserID) === String(ja.UserID),
+      (candidate) => String(candidate.UserID) === String(userId),
     );
     return employee ? getEmployeeName(employee) : "";
+  };
+
+  const renderJointCell = (target, label) => {
+    const selectedIds = getCellUserIds(row.JointAccountabilities, target);
+
+    if (!isEditable("JointAccountabilities")) {
+      return (
+        <input
+          className={`${worksheetControlClass} min-w-0 flex-1 truncate px-2`}
+          aria-label={`Goal ${goalNumber} joint accountability for ${label}`}
+          type="text"
+          value={selectedIds.map(getJointEmployeeName).join(", ")}
+          placeholder="—"
+          readOnly
+        />
+      );
+    }
+
+    return (
+      <div className="min-w-0 flex-1">
+        <JointUserSelect
+          ariaLabel={`Goal ${goalNumber} joint accountability for ${label}`}
+          users={jointAccountabilityUsers}
+          selectedIds={selectedIds}
+          blockedIds={target === MAIN_GOAL ? null : mainGoalUserIds}
+          placeholder={
+            target === MAIN_GOAL
+              ? "Select joint employees for entire goal"
+              : "Select joint employees for this sub-goal"
+          }
+          loading={jointAccountabilityUsersLoading}
+          getSavedName={getJointEmployeeName}
+          onChange={(userIds) =>
+            updateJointAccountabilities((accountabilities) =>
+              setCellUsers(accountabilities, target, userIds, createJointLine),
+            )
+          }
+        />
+      </div>
+    );
   };
 
   // A plain text, number or textarea cell, read-only unless editable.
@@ -394,220 +439,149 @@ const GoalSheetRow = ({
           endDateRange?.hint || "DD/MM/YYYY",
         )}
       </td>
-      <td>
-        {isEditable("SubGoals") ? (
-          <>
-            {row.SubGoals.map((subGoal, subIndex) => (
-              <div className={worksheetLineClass} key={subGoal.key}>
-                <span className="w-7 shrink-0 pt-3.5 text-center text-[11px] text-slate-500">
-                  {subIndex + 1}
-                </span>
-                <input
-                  className={`${worksheetControlClass} min-w-0 flex-1`}
-                  aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} title`}
-                  type="text"
-                  name="SubGoalTitle"
-                  placeholder="Sub-goal title"
-                  value={subGoal.SubGoalTitle}
-                  onChange={(e) => handleSubGoalChange(subGoal.key, e)}
-                />
-                <div className="relative w-21 shrink-0 border-l border-[#e4e9f0]">
+      {/* Sub-goals (G) and Joint Accountability (H) share one cell so their
+          lines line up: a shaded "Entire goal" header line, then one
+          indented line per sub-goal, each with its own Joint Accountability
+          cell, then the "Add sub-goal" action line across both columns.
+          The columns split 85 : 90, like the header columns. */}
+      <td colSpan={2}>
+        <div className="grid grid-cols-[minmax(0,85fr)_minmax(0,90fr)]">
+          <div className={`${subGoalLineClass} bg-[#f3f6fb]`}>
+            <span className="flex min-h-10.5 items-center gap-1.5 px-2.5 text-[11px] font-bold text-[#30415f]">
+              <span className="text-[9px] text-[#2c3e82]" aria-hidden="true">
+                ◆
+              </span>
+              Entire goal
+            </span>
+          </div>
+          <div className={`${worksheetLineClass} bg-[#f3f6fb]`}>
+            {renderJointCell(MAIN_GOAL, "the entire goal")}
+          </div>
+
+          {row.SubGoals.map((subGoal, subIndex) => (
+            <Fragment key={subGoal.key}>
+              {isEditable("SubGoals") ? (
+                <div className={`${subGoalLineClass} pl-3`}>
+                  <span className="w-7 shrink-0 pt-3.5 text-center text-[11px] text-slate-500">
+                    {subIndex + 1}.
+                  </span>
                   <input
-                    className={`${worksheetControlClass} pr-6 text-right`}
-                    aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} weightage (part of this goal's weightage)`}
-                    type="number"
-                    min="0.01"
-                    max={subGoalWeightage.target ?? 100}
-                    step="10"
-                    name="Weightage"
-                    placeholder="0"
-                    value={subGoal.Weightage}
+                    className={`${worksheetControlClass} min-w-0 flex-1`}
+                    aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} title`}
+                    type="text"
+                    name="SubGoalTitle"
+                    placeholder="Sub-goal title"
+                    value={subGoal.SubGoalTitle}
                     onChange={(e) => handleSubGoalChange(subGoal.key, e)}
                   />
-                  <span
-                    className="pointer-events-none absolute right-2.5 top-3.5 text-[11px] text-slate-500"
-                    aria-hidden="true"
+                  <div className="relative w-21 shrink-0 border-l border-[#e4e9f0]">
+                    <input
+                      className={`${worksheetControlClass} pr-6 text-right`}
+                      aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} weightage (part of this goal's weightage)`}
+                      type="number"
+                      min="0.01"
+                      max={subGoalWeightage.target ?? 100}
+                      step="10"
+                      name="Weightage"
+                      placeholder="0"
+                      value={subGoal.Weightage}
+                      onChange={(e) => handleSubGoalChange(subGoal.key, e)}
+                    />
+                    <span
+                      className="pointer-events-none absolute right-2.5 top-3.5 text-[11px] text-slate-500"
+                      aria-hidden="true"
+                    >
+                      %
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={worksheetLineRemoveClass}
+                    aria-label={`Remove goal ${goalNumber} sub-goal ${subIndex + 1}`}
+                    title="Remove sub-goal (and its joint accountability)"
+                    onClick={() => removeSubGoalRow(subGoal.key)}
                   >
-                    %
-                  </span>
+                    <X size={14} aria-hidden="true" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className={worksheetLineRemoveClass}
-                  aria-label={`Remove goal ${goalNumber} sub-goal ${subIndex + 1}`}
-                  title="Remove sub-goal"
-                  onClick={() => removeSubGoalRow(subGoal.key)}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </div>
-            ))}
-            <div className="flex items-center justify-between gap-2 px-2.5 py-2.5">
-              <button
-                type="button"
-                className={worksheetLineAddClass}
-                disabled={row.SubGoals.length >= MAX_SUB_GOALS}
-                onClick={addSubGoalRow}
-              >
-                <Plus size={13} aria-hidden="true" />
-                Add sub-goal ({row.SubGoals.length}/{MAX_SUB_GOALS})
-              </button>
-              <span
-                className={`text-[10px] ${row.SubGoals.length > 0 && !subGoalWeightage.isComplete ? "font-semibold text-[#b3403f]" : "text-slate-500"}`}
-                aria-live="polite"
-              >
-                {row.SubGoals.length === 0
-                  ? "Optional"
-                  : subGoalWeightage.target === null
-                    ? `Allocated ${subGoalWeightage.allocated.toFixed(2)}% · Set goal weightage`
-                    : `Allocated ${subGoalWeightage.allocated.toFixed(2)}% of ${subGoalWeightage.target.toFixed(2)}% · Remaining ${subGoalWeightage.remaining.toFixed(2)}%`}
-              </span>
-            </div>
-          </>
-        ) : (
-          <>
-            {row.SubGoals.map((subGoal, subIndex) => (
-              <div className={worksheetLineClass} key={subGoal.key}>
-                <span className="w-7 shrink-0 pt-3.5 text-center text-[11px] text-slate-500">
-                  {subIndex + 1}
-                </span>
-                <input
-                  className={`${worksheetControlClass} min-w-0 flex-1`}
-                  aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} title`}
-                  type="text"
-                  value={subGoal.SubGoalTitle}
-                  readOnly
-                />
-                <div className="relative w-17 shrink-0 border-l border-[#e4e9f0]">
+              ) : (
+                <div className={`${subGoalLineClass} pl-3`}>
+                  <span className="w-7 shrink-0 pt-3.5 text-center text-[11px] text-slate-500">
+                    {subIndex + 1}.
+                  </span>
                   <input
-                    className={`${worksheetControlClass} pr-6 text-right`}
-                    aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} weightage (part of this goal's weightage)`}
+                    className={`${worksheetControlClass} min-w-0 flex-1`}
+                    aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} title`}
                     type="text"
-                    value={subGoal.Weightage}
+                    value={subGoal.SubGoalTitle}
                     readOnly
                   />
-                  <span
-                    className="pointer-events-none absolute right-2.5 top-3.5 text-[11px] text-slate-500"
-                    aria-hidden="true"
-                  >
-                    %
-                  </span>
-                </div>
-                <span className="flex w-23 shrink-0 items-center justify-center border-l border-[#e4e9f0] bg-slate-50 px-1.5">
-                  <span
-                    className={`border px-1.5 py-0.5 text-[10px] font-semibold ${subGoalStatusClass(subGoal.Status)}`}
-                    aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} status`}
-                  >
-                    {subGoal.Status || "Pending"}
-                  </span>
-                </span>
-              </div>
-            ))}
-            {row.SubGoals.length === 0 && (
-              <p className="px-2.5 py-2.5 text-[11px] text-slate-500">
-                No sub-goals
-              </p>
-            )}
-          </>
-        )}
-        {renderCellMessage("SubGoals")}
-      </td>
-      <td>
-        {isEditable("JointAccountabilities") ? (
-          <>
-            {row.JointAccountabilities.map((ja, jaIndex) => (
-              <div className={worksheetLineClass} key={ja.key}>
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <select
-                    className={`${worksheetControlClass} min-w-0 truncate px-2`}
-                    aria-label={`Goal ${goalNumber} joint employee ${jaIndex + 1}`}
-                    name="UserID"
-                    value={ja.UserID}
-                    disabled={jointAccountabilityUsersLoading}
-                    onChange={(e) => handleJointAccountabilityChange(ja.key, e)}
-                  >
-                    <option value="">
-                      {jointAccountabilityUsersLoading
-                        ? "Loading..."
-                        : "Select employee"}
-                    </option>
-                    {jointAccountabilityUsers.map((employee) => (
-                      <option key={employee.UserID} value={employee.UserID}>
-                        {getEmployeeName(employee)}
-                        {employee.Designation ? ` - ${employee.Designation}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="flex items-center border-t border-dashed border-[#e4e9f0]">
-                    <span className="shrink-0 pl-2 text-[10px] font-semibold text-slate-500">
-                      Applies to
-                    </span>
-                    <select
-                      className={`${worksheetControlClass} min-h-[34px] min-w-0 flex-1 truncate px-2 ${ja.AppliesTo === "" ? "text-[#b3403f]" : ""}`}
-                      aria-label={`Goal ${goalNumber} joint employee ${jaIndex + 1} applies to`}
-                      name="AppliesTo"
-                      value={ja.AppliesTo}
-                      onChange={(e) => handleJointAccountabilityChange(ja.key, e)}
+                  <div className="relative w-17 shrink-0 border-l border-[#e4e9f0]">
+                    <input
+                      className={`${worksheetControlClass} pr-6 text-right`}
+                      aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} weightage (part of this goal's weightage)`}
+                      type="text"
+                      value={subGoal.Weightage}
+                      readOnly
+                    />
+                    <span
+                      className="pointer-events-none absolute right-2.5 top-3.5 text-[11px] text-slate-500"
+                      aria-hidden="true"
                     >
-                      {ja.AppliesTo === "" && (
-                        <option value="" disabled>
-                          Sub-goal removed - choose again
-                        </option>
-                      )}
-                      {appliesToOptions.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      %
+                    </span>
+                  </div>
+                  <span className="flex w-23 shrink-0 items-center justify-center border-l border-[#e4e9f0] bg-slate-50 px-1.5">
+                    <span
+                      className={`border px-1.5 py-0.5 text-[10px] font-semibold ${subGoalStatusClass(subGoal.Status)}`}
+                      aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} status`}
+                    >
+                      {subGoal.Status || "Pending"}
+                    </span>
+                  </span>
                 </div>
+              )}
+              <div className={worksheetLineClass}>
+                {renderJointCell(subGoal.key, `sub-goal ${subIndex + 1}`)}
+              </div>
+            </Fragment>
+          ))}
+
+          {/* Action line across both columns: no field on the joint side. */}
+          <div className="col-span-2">
+            {isEditable("SubGoals") ? (
+              <div className="flex items-center gap-3 px-2.5 py-2.5">
                 <button
                   type="button"
-                  className={worksheetLineRemoveClass}
-                  aria-label={`Remove goal ${goalNumber} joint employee ${jaIndex + 1}`}
-                  title="Remove joint employee"
-                  onClick={() => removeJointAccountabilityRow(ja.key)}
+                  className={worksheetLineAddClass}
+                  disabled={row.SubGoals.length >= MAX_SUB_GOALS}
+                  onClick={addSubGoalRow}
                 >
-                  <X size={14} aria-hidden="true" />
+                  <Plus size={13} aria-hidden="true" />
+                  Add sub-goal ({row.SubGoals.length}/{MAX_SUB_GOALS})
                 </button>
+                {row.SubGoals.length > 0 && (
+                  <span
+                    className={`text-[10px] ${!subGoalWeightage.isComplete ? "font-semibold text-[#b3403f]" : "text-slate-500"}`}
+                    aria-live="polite"
+                  >
+                    {subGoalWeightage.target === null
+                      ? `Allocated ${subGoalWeightage.allocated.toFixed(2)}% · Set goal weightage`
+                      : `Allocated ${subGoalWeightage.allocated.toFixed(2)}% of ${subGoalWeightage.target.toFixed(2)}% · Remaining ${subGoalWeightage.remaining.toFixed(2)}%`}
+                  </span>
+                )}
               </div>
-            ))}
-            <div className="flex items-center justify-between gap-2 px-2.5 py-2.5">
-              <button
-                type="button"
-                className={worksheetLineAddClass}
-                onClick={addJointAccountabilityRow}
-              >
-                <Plus size={13} aria-hidden="true" />
-                Add joint employee
-              </button>
-              {row.JointAccountabilities.length === 0 && (
-                <span className="text-[10px] text-slate-500">Optional</span>
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            {row.JointAccountabilities.map((ja, jaIndex) => (
-              <div className={worksheetLineClass} key={ja.key}>
-                <input
-                  className={`${worksheetControlClass} min-w-0 flex-1 truncate px-2`}
-                  aria-label={`Goal ${goalNumber} joint employee ${jaIndex + 1}`}
-                  type="text"
-                  value={`${getJointEmployeeName(ja)} · ${ja.AppliesTo === MAIN_GOAL ? "Main Goal" : getAppliesToLabel(ja)}`}
-                  readOnly
-                />
-              </div>
-            ))}
-            {row.JointAccountabilities.length === 0 && (
-              <p className="px-2.5 py-2.5 text-[11px] text-slate-500">
-                No joint employees
-              </p>
+            ) : (
+              row.SubGoals.length === 0 && (
+                <p className="px-2.5 py-2.5 text-[11px] text-slate-500">
+                  No sub-goals
+                </p>
+              )
             )}
-          </>
-        )}
-        {renderCellMessage("JointAccountabilities")}
+            {renderCellMessage("SubGoals")}
+            {renderCellMessage("JointAccountabilities")}
+          </div>
+        </div>
       </td>
       <td>
         {onRemove && (

@@ -93,8 +93,17 @@ export const createJointAccountability = (accountability = {}, subGoals = []) =>
     .join(" "),
 });
 
+// A joint line for a user picked in one of the grid's Joint Accountability
+// cells (target: MAIN_GOAL or a sub-goal line's key).
+export const createJointLine = (userId, target) => ({
+  ...createJointAccountability(),
+  UserID: String(userId),
+  AppliesTo: target,
+});
+
 // One sheet row. `goal` is a saved goal (dates as 'YYYY-MM-DD'), or omitted
-// for a new, unsaved row.
+// for a new, unsaved row. Saved joint rows are placed in the main goal cell
+// (SubGoalID NULL) or in their sub-goal's cell (matched by SubGoalID).
 export const createGoalRow = (goal = {}) => {
   const subGoals = (goal.SubGoals || []).map(createSubGoal);
   return {
@@ -108,9 +117,12 @@ export const createGoalRow = (goal = {}) => {
     ValidationSource: toInputValue(goal.ValidationSource),
     CrossFunctionalGoal: Boolean(goal.CrossFunctionalGoal),
     SubGoals: subGoals,
-    JointAccountabilities: (goal.JointAccountabilities || []).map(
-      (accountability) => createJointAccountability(accountability, subGoals),
-    ),
+    // A row whose sub-goal is no longer on the goal has no cell to show in.
+    JointAccountabilities: (goal.JointAccountabilities || [])
+      .map((accountability) =>
+        createJointAccountability(accountability, subGoals),
+      )
+      .filter((accountability) => accountability.AppliesTo !== ""),
     touched: {},
   };
 };

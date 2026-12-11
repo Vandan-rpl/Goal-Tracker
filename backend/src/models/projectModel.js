@@ -1,6 +1,5 @@
 const { sql } = require("../config/db");
 const { TaskStatus } = require("../constants/taskConstants");
-const { goalAccessSql } = require("../utils/goalAccess");
 
 /**
  * ============================================================
@@ -351,8 +350,7 @@ const hasActiveProjects = async (db, userId) => {
 };
 
 /**
- * Users who can be picked as project members: everyone with Task Tracker
- * access (grade 303 and above), including the creator themselves; inactive
+ * Users who can be picked as project members: every user, including the creator themselves; inactive
  * users too when `includeInactive` (pre-go-live switch, read in
  * projectService). Same shape as taskModel.getAssignableEmployees plus
  * IsActive.
@@ -372,8 +370,7 @@ const listMemberOptions = async (db, { includeInactive = false } = {}) => {
         FROM dbo.Users u
         LEFT JOIN dbo.Departments d
             ON d.DepartmentID = u.DepartmentID
-        WHERE ${goalAccessSql("u")}
-          AND (u.IsActive = 1 OR @IncludeInactive = 1)
+        WHERE (u.IsActive = 1 OR @IncludeInactive = 1)
         ORDER BY u.FirstName, u.LastName;
     `);
 

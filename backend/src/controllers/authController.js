@@ -183,8 +183,8 @@ const login = async (req, res) => {
         lastName: user.LastName || "",
         fullName,
         FullName: fullName,
-        // Goal Tracker and Task Tracker are for grade 303 and above; the
-        // frontend hides them otherwise.
+        // Goal Tracker is for grade 303 and above (Task Tracker is open to all); the
+        // frontend hides Goal Tracker otherwise.
         hasGoalAccess: hasGoalTrackerAccess({ role: user.Role, grade: user.Grade }),
         hasTaskAccess: hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
       },

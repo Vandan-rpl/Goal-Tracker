@@ -248,6 +248,10 @@ const GOAL_MAILS = [
         when: "A goal is submitted with joint accountability people, or someone is added to an already submitted goal. Once per person per goal (main goal) or per sub-goal; nothing while the goal is a Draft.",
         to: "Each person in the goal's joint accountability (main goal or a sub-goal)",
         status: STATUS.ACTIVE,
+        contextVariants: [
+            ["Entire goal", {}],
+            ["Sub-goal only", { subGoalNo: 2, subGoalTitle: "Reduce scrap rate on Line 3" }],
+        ],
     },
     {
         event: GoalMailEvent.COMPLETION_REQUESTED,

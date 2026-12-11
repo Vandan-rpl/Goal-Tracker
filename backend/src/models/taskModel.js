@@ -1,7 +1,6 @@
 const { sql } = require("../config/db");
 const { TaskStatus, TASK_DONE_RECENT_DAYS } = require("../constants/taskConstants");
 const { sqlFiscalYear } = require("../utils/moduleReport");
-const { goalAccessSql } = require("../utils/goalAccess");
 
 /**
  * ============================================================
@@ -467,8 +466,7 @@ const hasDirectReports = async (db, viewerId) => {
 };
 
 /**
- * True if at least one active user with Task Tracker access (grade 303 and
- * above) has the viewer as Reporting Manager (ReportingManagerID only, not
+ * True if at least one active user has the viewer as Reporting Manager (ReportingManagerID only, not
  * HODID): the viewer may assign tasks to them.
  */
 const hasAssignableReportees = async (db, managerId) => {
@@ -480,15 +478,14 @@ const hasAssignableReportees = async (db, managerId) => {
             FROM dbo.Users u
             WHERE u.IsActive = 1
               AND u.UserID <> @ManagerID
-              AND u.ReportingManagerID = @ManagerID
-              AND ${goalAccessSql("u")};
+              AND u.ReportingManagerID = @ManagerID;
         `);
 
     return result.recordset.length > 0;
 };
 
 /**
- * Active users with Task Tracker access (grade 303 and above), for the
+ * Active users, for the
  * Assign Task employee dropdown (the assigner themselves left out).
  * `reportingManagerId` set = only users whose Reporting Manager is that user.
  */
@@ -510,7 +507,6 @@ const getAssignableEmployees = async (db, excludeUserId, { reportingManagerId = 
             WHERE u.IsActive = 1
               AND u.UserID <> @UserID
               AND (@ReportingManagerID IS NULL OR u.ReportingManagerID = @ReportingManagerID)
-              AND ${goalAccessSql("u")}
             ORDER BY u.FirstName, u.LastName;
         `);
 
@@ -518,7 +514,7 @@ const getAssignableEmployees = async (db, excludeUserId, { reportingManagerId = 
 };
 
 /**
- * Active user with Task Tracker access (grade 303 and above) by id
+ * Active user by id
  * ({ UserID, FullName }), or null. Used to check a task's assignee.
  * `reportingManagerId` set = null unless that user is their Reporting
  * Manager.
@@ -533,8 +529,7 @@ const getActiveUser = async (db, userId, { reportingManagerId = null } = {}) => 
             FROM dbo.Users u
             WHERE u.UserID = @UserID
               AND u.IsActive = 1
-              AND (@ReportingManagerID IS NULL OR u.ReportingManagerID = @ReportingManagerID)
-              AND ${goalAccessSql("u")};
+              AND (@ReportingManagerID IS NULL OR u.ReportingManagerID = @ReportingManagerID);
         `);
 
     return result.recordset[0] || null;
@@ -601,7 +596,7 @@ const getTaskFilterOptions = async (db, { scope, viewerId }) => {
 };
 
 /**
- * Every active user with Task Tracker access (grade 303 and above) with
+ * Every active user with
  * their task counts (deleted tasks left out), for the All Tasks Employees view. Users with no tasks are included.
  *   OpenCount     - not Done
  *   OverdueCount  - not Done and DueDate before today
@@ -639,7 +634,6 @@ const getEmployeeTaskSummary = async (db) => {
               AND t.IsDeleted = 0
         ) c
         WHERE u.IsActive = 1
-          AND ${goalAccessSql("u")}
         ORDER BY u.FirstName, u.LastName;
     `);
 

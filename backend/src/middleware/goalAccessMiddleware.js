@@ -41,7 +41,7 @@ const requireGoalAccess = requireModuleAccess({
 const requireTaskAccess = requireModuleAccess({
     hasAccess: hasTaskTrackerAccess,
     code: TASK_ACCESS_DENIED,
-    message: "Task Tracker is available only to employees of grade 303 and above.",
+    message: "Task Tracker is not available to this user.",
     label: "Task",
 });
 

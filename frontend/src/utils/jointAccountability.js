@@ -18,15 +18,6 @@ export const formatJointTarget = (subGoalNo, subGoalTitle) =>
     ? `Sub-goal ${subGoalNo} – ${String(subGoalTitle ?? "").trim() || "(no title yet)"}`
     : "Main Goal";
 
-// Dropdown options for a form's current sub-goal lines ({ key, SubGoalTitle }).
-export const getAppliesToOptions = (subGoals) => [
-  { value: MAIN_GOAL, label: "Main Goal" },
-  ...subGoals.map((subGoal, index) => ({
-    value: subGoal.key,
-    label: formatJointTarget(index + 1, subGoal.SubGoalTitle),
-  })),
-];
-
 // AppliesTo for a saved joint row, from its SubGoalID and the form's
 // sub-goal lines (which carry SubGoalID).
 export const getAppliesToForSaved = (subGoalId, subGoals) => {
@@ -46,13 +37,52 @@ export const getJointSubGoalNo = (appliesTo, subGoals) => {
   return index === -1 ? null : index + 1;
 };
 
-// After a sub-goal line is removed, joint lines that pointed at it have no
-// target any more and must be set again.
-export const clearRemovedSubGoalTarget = (accountabilities, removedKey) =>
-  accountabilities.map((accountability) =>
-    accountability.AppliesTo === removedKey
-      ? { ...accountability, AppliesTo: "" }
-      : accountability,
+// --- Add Goal grid ----------------------------------------------------------
+// The grid shows one multi-select cell per line: the main goal line
+// (AppliesTo = MAIN_GOAL) and one per sub-goal line (AppliesTo = its key).
+// The joint lines themselves stay a flat [{ UserID, AppliesTo }] list, so
+// validation and the save payload are the same as before.
+
+// UserIDs (as strings) selected in one cell, in selection order.
+export const getCellUserIds = (accountabilities, target) =>
+  accountabilities
+    .filter((line) => line.UserID && line.AppliesTo === target)
+    .map((line) => String(line.UserID));
+
+// Sets one cell's selection to `userIds`. Lines already in the cell keep
+// their objects; new users get createLine(userId, target).
+// - A user on the main goal covers every sub-goal, so selecting users on the
+//   main goal removes them from that goal's sub-goal cells, and main-goal
+//   users are never added to a sub-goal cell.
+// - A user appears once per cell.
+export const setCellUsers = (accountabilities, target, userIds, createLine) => {
+  const mainUserIds = new Set(getCellUserIds(accountabilities, MAIN_GOAL));
+  const selected = [...new Set(userIds.map(String))].filter(
+    (userId) => target === MAIN_GOAL || !mainUserIds.has(userId),
+  );
+  const selectedSet = new Set(selected);
+
+  const kept = accountabilities.filter((line) => {
+    if (!line.UserID) return false;
+    const userId = String(line.UserID);
+    if (line.AppliesTo === target) return selectedSet.has(userId);
+    if (target === MAIN_GOAL && selectedSet.has(userId)) return false;
+    return true;
+  });
+
+  const alreadyInCell = new Set(getCellUserIds(kept, target));
+  return [
+    ...kept,
+    ...selected
+      .filter((userId) => !alreadyInCell.has(userId))
+      .map((userId) => createLine(userId, target)),
+  ];
+};
+
+// A removed sub-goal line takes its joint selections with it.
+export const removeSubGoalJointLines = (accountabilities, removedKey) =>
+  accountabilities.filter(
+    (accountability) => accountability.AppliesTo !== removedKey,
   );
 
 // First problem with a form's joint lines, or null.
@@ -74,7 +104,7 @@ export const getJointAccountabilityError = (accountabilities, subGoals, getName)
         return `Choose what ${nameOf(userId)} applies to: Main Goal or a sub-goal.`;
       }
       if (!hasTitle(subGoals[index])) {
-        return `Sub-goal ${index + 1} has no title yet. Add a title or choose another option for ${nameOf(userId)}.`;
+        return `Sub-goal ${index + 1} has no title yet. Add a title or remove ${nameOf(userId)} from its Joint Accountability.`;
       }
     }
     const key = `${userId}:${line.AppliesTo}`;
