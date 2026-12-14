@@ -517,7 +517,7 @@ const ViewGoal = () => {
               </div>
               {isMainGoalJoint && (
                 <span className="text-xs font-semibold text-sky-900 bg-white border border-sky-200 rounded-lg px-3 py-1.5">
-                  {goal.JointStatus || "Pending"}
+                  Your response: {goal.JointStatus || "Pending"}
                 </span>
               )}
             </div>
@@ -578,7 +578,7 @@ const ViewGoal = () => {
                   <span
                     className={`text-xs font-semibold border rounded-lg px-3 py-1.5 ${jointStatusClass(assignment.Status)}`}
                   >
-                    {assignment.Status || "Pending"}
+                    Your response: {assignment.Status || "Pending"}
                   </span>
                 </div>
                 {assignment.Status === "Pending" && (
@@ -798,7 +798,7 @@ const ViewGoal = () => {
                                 : "bg-amber-50 text-amber-800 border-amber-200"
                             }`}
                           >
-                            {subGoal.Status || "Pending"}
+                            Progress: {subGoal.Status || "Pending"}
                           </span>
                         </div>
                         {subGoal.SubGoalDescription && (

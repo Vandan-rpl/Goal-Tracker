@@ -7,7 +7,7 @@ import TasksSidebarMenu from "./TasksSidebarMenu";
 import ProfileMenu from "../components/ProfileMenu/ProfileMenu";
 import { isIdeasPath } from "../utils/ideasMenu";
 import { isTasksPath } from "../utils/tasksMenu";
-import { hasGoalAccess, hasTaskAccess } from "../utils/goalAccess";
+import { hasGoalAccess, hasJointGoalsOnly, hasTaskAccess, isJointGoalsPath } from "../utils/goalAccess";
 
 const Sidebar = () => {
   const { user } = useAuth();
@@ -19,7 +19,10 @@ const Sidebar = () => {
   // Without Goal Tracker access (below grade 303), shared pages like
   // Settings / Profile show the Task Tracker menu instead of goal links,
   // or the Ideas menu when the user has neither tracker.
-  const noGoals = !hasGoalAccess(user);
+  // A joint user below the grade gets the goal menu (Joint Goals only) on
+  // the Joint Goals pages.
+  const jointGoalsOnly = hasJointGoalsOnly(user);
+  const noGoals = !hasGoalAccess(user) && !(jointGoalsOnly && isJointGoalsPath(pathname));
   const isIdeasModule = isIdeasPath(pathname) || (noGoals && !hasTaskAccess(user) && !isTasksPath(pathname));
   const isTasksModule = isTasksPath(pathname) || (noGoals && !isIdeasModule);
 
@@ -83,6 +86,8 @@ const Sidebar = () => {
         <p className="px-3.5 pb-1 text-[11px] font-bold text-indigo-200/80 uppercase tracking-wider">
           For Users
         </p>
+        {!jointGoalsOnly && (
+        <>
         <Link
           to="/dashboard"
           className={`flex items-center px-3.5 py-2.5 rounded-xl font-medium text-sm transition-all duration-200 group ${
@@ -110,6 +115,8 @@ const Sidebar = () => {
           </svg>
           Goal Management
         </Link>
+        </>
+        )}
 
         <Link
           to="/goals/joint"
@@ -126,7 +133,7 @@ const Sidebar = () => {
         </Link>
 
         {/* Management Section */}
-        {isManagerOrHOD && (
+        {isManagerOrHOD && !jointGoalsOnly && (
           <div className="pt-4 mt-3 border-t border-white/10 space-y-1">
             <p className="px-3.5 pb-1 text-[11px] font-bold text-indigo-200/80 uppercase tracking-wider">
               {role === "BUSINESSHEAD" ? "CFO View" : "For HOD/Reporting Manager"}

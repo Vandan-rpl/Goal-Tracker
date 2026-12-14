@@ -7,7 +7,6 @@ const {
     getAddGoalStatus,
     getPendingGoals,
     getJointAccountabilityUsers,
-    getJointGoals,
     getAllEmployeeGoals,
     getGoalById,
     createGoal, 
@@ -25,7 +24,6 @@ const {
     updateSubGoalStatus,
     completeLastSubGoalAndSubmit,
     getTeamGoals,
-    updateJointAccountabilityStatus,
     requestGoalCompletion,
     approveGoalCompletion,
     rejectGoalCompletion,
@@ -66,8 +64,8 @@ router.get('/add-status', getAddGoalStatus);
 router.get('/pending', getPendingGoals);
 
 router.get('/joint-accountability-users', getJointAccountabilityUsers);
-router.get('/joint-accountability', getJointGoals);
-router.patch('/joint-accountability/:id/status', updateJointAccountabilityStatus);
+// The joint goal list and accept / decline live in jointGoalRoutes (open to
+// joint users below the Goal Tracker grade).
 
 //get all employee goals for CFO
 router.get('/all-employee-goals', getAllEmployeeGoals);

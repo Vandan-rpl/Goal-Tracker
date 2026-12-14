@@ -110,6 +110,26 @@ const getUserJointAssignmentsForGoal = async (goalId, userId) => {
   return result.recordset;
 };
 
+// True when the user is a joint user on at least one goal they can see
+// (same Draft / Rejected rule as getJointGoalsForUser). Users below the
+// Goal Tracker grade get the joint-goals pages only when this is true.
+const userHasJointGoals = async (userId) => {
+  const pool = await poolPromise;
+  const result = await pool
+    .request()
+    .input("UserID", sql.Int, userId)
+    .query(`
+      SELECT CASE WHEN EXISTS (
+        SELECT 1
+        FROM dbo.GoalJointAccountability ja
+        JOIN dbo.Goals g ON g.GoalID = ja.GoalID
+        WHERE ja.UserID = @UserID
+          AND g.GoalStatus NOT IN ('Draft', 'Rejected')
+      ) THEN 1 ELSE 0 END AS HasJointGoals
+    `);
+  return result.recordset[0]?.HasJointGoals === 1;
+};
+
 // Makes a goal's joint rows match `jointAccountabilities` (resolved rows).
 // A row is identified by (UserID, SubGoalID): kept rows keep their
 // Accepted/Declined status, missing rows are deleted, new rows start Pending.
@@ -222,6 +242,7 @@ module.exports = {
   getJointAccountabilitiesByGoalId,
   getJointGoalsForUser,
   getUserJointAssignmentsForGoal,
+  userHasJointGoals,
   syncJointAccountabilities,
   deleteJointAccountabilitiesForSubGoals,
   updateJointAccountabilityStatus,

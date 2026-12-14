@@ -84,6 +84,9 @@ export const AuthProvider = ({ children }) => {
           if (access && typeof access.hasTaskAccess === "boolean") {
             restored = { ...restored, hasTaskAccess: access.hasTaskAccess };
           }
+          if (access && typeof access.hasJointGoals === "boolean") {
+            restored = { ...restored, hasJointGoals: access.hasJointGoals };
+          }
           if (access) localStorage.setItem("user", JSON.stringify(restored));
         })
         .catch(() => {})

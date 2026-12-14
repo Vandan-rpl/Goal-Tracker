@@ -5,6 +5,7 @@ const passwordHistoryModel = require("../models/passwordHistoryModel");
 const { validateNewPassword, passwordErrorMessage } = require("../validations/passwordValidation");
 const withTransaction = require("../utils/withTransaction");
 const { hasGoalTrackerAccess, hasTaskTrackerAccess } = require("../utils/goalAccess");
+const jointAccountabilityModel = require("../models/jointAccountabilityModel");
 const {
   BCRYPT_SALT_ROUNDS,
   MAX_FAILED_LOGINS,
@@ -167,6 +168,8 @@ const login = async (req, res) => {
       .join(" ")
       .trim();
 
+    const goalAccess = hasGoalTrackerAccess({ role: user.Role, grade: user.Grade });
+
     return res.status(200).json({
       success: true,
       message: !isPasswordChanged
@@ -185,8 +188,11 @@ const login = async (req, res) => {
         FullName: fullName,
         // Goal Tracker is for grade 303 and above (Task Tracker is open to all); the
         // frontend hides Goal Tracker otherwise.
-        hasGoalAccess: hasGoalTrackerAccess({ role: user.Role, grade: user.Grade }),
+        hasGoalAccess: goalAccess,
         hasTaskAccess: hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
+        // Below the grade but a joint user on someone's goal: the frontend
+        // shows the Goal Tracker with only the Joint Goals pages.
+        hasJointGoals: !goalAccess && (await jointAccountabilityModel.userHasJointGoals(user.UserID)),
       },
     });
   } catch (error) {
@@ -287,7 +293,7 @@ const forceResetPassword = async (req, res) => {
   }
 };
 
-// GET /auth/access - { hasGoalAccess, hasTaskAccess } for the logged-in user, from the DB.
+// GET /auth/access - { hasGoalAccess, hasTaskAccess, hasJointGoals } for the logged-in user, from the DB.
 const getAccess = async (req, res) => {
   try {
     const pool = await poolPromise;
@@ -295,11 +301,13 @@ const getAccess = async (req, res) => {
       .input("UserID", sql.Int, req.user.userId)
       .query("SELECT Role, Grade FROM dbo.Users WHERE UserID = @UserID AND IsActive = 1");
     const user = result.recordset[0];
+    const goalAccess = Boolean(user) && hasGoalTrackerAccess({ role: user.Role, grade: user.Grade });
     return res.status(200).json({
       success: true,
       data: {
-        hasGoalAccess: Boolean(user) && hasGoalTrackerAccess({ role: user.Role, grade: user.Grade }),
+        hasGoalAccess: goalAccess,
         hasTaskAccess: Boolean(user) && hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
+        hasJointGoals: Boolean(user) && !goalAccess && (await jointAccountabilityModel.userHasJointGoals(req.user.userId)),
       },
     });
   } catch (error) {

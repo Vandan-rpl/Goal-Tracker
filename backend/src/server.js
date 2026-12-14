@@ -35,6 +35,7 @@ logGoalEntryOverrideMode(logger);
 const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const goalRoutes = require('./routes/goalRoutes');
+const jointGoalRoutes = require('./routes/jointGoalRoutes');
 const analyticsRoutes = require('./routes/analyticsRoutes');
 const teamRoutes = require('./routes/teamRoutes');
 const profileRoutes = require('./routes/profileRoutes');
@@ -86,6 +87,9 @@ app.get('/api/health', async (req, res) => {
 // Mount Feature API Routers under /api/v1 prefix
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/admin', adminRoutes);
+// jointGoalRoutes first: joint users below the Goal Tracker grade reach only
+// their joint goals there; everything else falls through to goalRoutes.
+app.use('/api/v1/goals', jointGoalRoutes);
 app.use('/api/v1/goals', goalRoutes);
 app.use('/api/v1/analytics', analyticsRoutes);
 app.use('/api/v1/teams', teamRoutes);

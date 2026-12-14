@@ -76,13 +76,18 @@ function App() {
               <Route element={<GoalsRoute />}>
               <Route path="/dashboard" element={<DashboardRoute />} />
               <Route path="/goals" element={<ListGoal />} />
-              <Route path="/goals/joint" element={<JointGoals />} />
               <Route path="/goals/add" element={<AddGoal />} />
               <Route path="/goals/rejected" element={<RejectedGoals />} />
               <Route path="/goals/edit/:id" element={<EditGoal />} />
-              <Route path="/goals/view/:id" element={<ViewGoal />} />
               <Route path="/goals/final-evaluation" element={<FinalEvaluation />} />
               <Route path="/goals/final-evaluation/:userId" element={<FinalEvaluation />} />
+              </Route>
+              {/* Joint Goals: also open to users below the grade who are joint
+                  users on someone's goal (the backend shows them only goals
+                  they are joint on). */}
+              <Route element={<GoalsRoute allowJointOnly />}>
+              <Route path="/goals/joint" element={<JointGoals />} />
+              <Route path="/goals/view/:id" element={<ViewGoal />} />
               </Route>
               {/* Admin-only pages: anyone else who types the URL is sent to the dashboard */}
               <Route element={<ProtectedRoute allowedRoles={ADMIN_ROLES} />}>

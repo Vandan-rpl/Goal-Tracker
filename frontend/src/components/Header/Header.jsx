@@ -39,7 +39,13 @@ import { IDEAS_DASHBOARD_PATH, isIdeasPath } from "../../utils/ideasMenu";
 import { TASKS_DASHBOARD_PATH, isTasksPath } from "../../utils/tasksMenu";
 import { isAdminUser } from "../../utils/adminHome";
 import useAuth from "../../hooks/useAuth";
-import { hasGoalAccess, hasTaskAccess } from "../../utils/goalAccess";
+import {
+  hasGoalAccess,
+  hasJointGoalsOnly,
+  hasTaskAccess,
+  isJointGoalsPath,
+  JOINT_GOALS_PATH,
+} from "../../utils/goalAccess";
 
 import { GatiWordmark, PORTAL_PILLARS, PORTAL_TITLE } from "../PortalBrand/PortalBrand";
 import rubaminLogo from "../../assets/images/rubamin-logo.png";
@@ -61,6 +67,8 @@ const Header = () => {
   const showModuleSwitch = !isAdminUser(authUser);
   const canUseGoals = hasGoalAccess(authUser);
   const canUseTasks = hasTaskAccess(authUser);
+  // Below the grade but a joint user: Goal Tracker shows only Joint Goals.
+  const jointGoalsOnly = hasJointGoalsOnly(authUser);
 
   // const { user } = useSelector((state) => state.auth);
 
@@ -102,13 +110,17 @@ const Header = () => {
     ? "ideas"
     : isTasksPath(location.pathname)
       ? "tasks"
-      : canUseGoals
+      : canUseGoals || (jointGoalsOnly && isJointGoalsPath(location.pathname))
         ? "goals"
         : canUseTasks
           ? "tasks"
           : "ideas";
 
-  const MODULE_HOME = { goals: "/dashboard", ideas: IDEAS_DASHBOARD_PATH, tasks: TASKS_DASHBOARD_PATH };
+  const MODULE_HOME = {
+    goals: canUseGoals ? "/dashboard" : JOINT_GOALS_PATH,
+    ideas: IDEAS_DASHBOARD_PATH,
+    tasks: TASKS_DASHBOARD_PATH,
+  };
 
   const handleModuleChange = (event, module) => {
     if (!module || module === activeModule) return;
@@ -277,8 +289,9 @@ const Header = () => {
               },
             }}
           >
-          {/* Goal Tracker: grade 303 and above only. */}
-          {canUseGoals && (
+          {/* Goal Tracker: grade 303 and above, or Joint Goals only for a
+              joint user below the grade. */}
+          {(canUseGoals || jointGoalsOnly) && (
           <ToggleButton value="goals">
               <TrackChangesOutlinedIcon fontSize="small" />
               Goal Tracker
