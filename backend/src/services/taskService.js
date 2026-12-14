@@ -739,7 +739,8 @@ const reloadTask = async (taskId, user) => {
 const checkOwnTaskInput = (body, errors) => ({
     taskName: checkTaskName(body.taskName, errors),
     priority: checkPriority(body.priority, errors),
-    dueDate: checkDueDate(body.dueDate, errors),
+    // A new task's Due Date is today or later (like Assign Task).
+    dueDate: checkDueDate(body.dueDate, errors, { notPast: true }),
     status: has(body, "status") && text(body.status) ? checkStatus(body.status, errors) : TaskStatus.NOT_STARTED,
     userRemarks: checkRemarks(body.userRemarks, "User's Remarks", errors),
 });

@@ -9,6 +9,7 @@ import {
   MANAGER_REMARKS_LABEL,
   formatTaskDateTime,
   getAssignerLabel,
+  getTodayKey,
 } from "../../utils/taskStatus";
 import DateInput from "../DateInput/DateInput";
 
@@ -71,6 +72,7 @@ export default function TaskFormDialog({ task = null, onClose, onSaved }) {
     if (!name) errors.taskName = "Task Name is required.";
     else if (name.length > TASK_NAME_MAX) errors.taskName = `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
     if (!form.dueDate) errors.dueDate = "Due Date is required.";
+    else if (isNew && form.dueDate < getTodayKey()) errors.dueDate = "Due Date cannot be in the past.";
     if (form.userRemarks.trim().length > TASK_REMARKS_MAX) {
       errors.userRemarks = `User's Remarks cannot exceed ${TASK_REMARKS_MAX} characters.`;
     }
@@ -259,6 +261,7 @@ export default function TaskFormDialog({ task = null, onClose, onSaved }) {
                     <DateInput
                       id="task-due"
                       value={form.dueDate}
+                      min={isNew ? getTodayKey() : undefined}
                       onChange={(e) => updateField("dueDate", e.target.value)}
                       disabled={!canEditDetails || saving}
                       aria-invalid={Boolean(fieldErrors.dueDate)}

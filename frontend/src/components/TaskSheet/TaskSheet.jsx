@@ -296,6 +296,7 @@ const TaskSheet = forwardRef(function TaskSheet({
     else if (name.length > TASK_NAME_MAX) errors.taskName = `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
     if (!draft.priority) errors.priority = issues.priority || "Priority is required.";
     if (!draft.dueDate) errors.dueDate = issues.dueDate || "Due Date is required.";
+    else if (draft.dueDate < today) errors.dueDate = "Due Date cannot be in the past.";
     if (!draft.status) errors.status = issues.status || "Status is required.";
     if (draft.userRemarks.trim().length > TASK_REMARKS_MAX) {
       errors.userRemarks = `User's Remarks cannot exceed ${TASK_REMARKS_MAX} characters.`;
@@ -512,7 +513,7 @@ const TaskSheet = forwardRef(function TaskSheet({
     const draft = draftOf(key, null);
     const message = validate(draft, {
       checkDetails: true,
-      dueMustBeFuture: isAssignMode,
+      dueMustBeFuture: true,
       checkProject: Boolean(project),
     });
     if (message) {
@@ -750,8 +751,9 @@ const TaskSheet = forwardRef(function TaskSheet({
     const cellError = (field) => (fieldErrors[field] ? invalidCellClass : "");
     const rowError = [Object.values(fieldErrors).join(" "), rowErrors[key]].filter(Boolean).join(" ");
     const isNew = Boolean(task && newTaskIds?.has(task.TaskID));
+    // New rows (self-added or assigned): today or later.
     const dueMin =
-      (isNewRow && isAssignMode) || (task?.IsAssignedByBusinessHead && draft.dueDate !== task.DueDate) ? today : undefined;
+      isNewRow || (task?.IsAssignedByBusinessHead && draft.dueDate !== task.DueDate) ? today : undefined;
     // The Project column shows it instead when there is one.
     const projectTag = !project && !showProjectColumn && task?.ProjectName;
     // "Assigned by ..." tag above the task name on Assign Task and project sheets. My Tasks shows
