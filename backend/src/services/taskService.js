@@ -146,10 +146,11 @@ const taskPermissions = (task, user) => {
     const isProjectOwner = isProjectTask && task.ProjectCreatedBy === userId && canCreateProjects(user);
 
     const canChangeTask = (isOwner && isSelfAdded) || isAssigner;
-    // Task Name / Priority / Due Date: only on a self-added task, by its
-    // owner. Once a task is assigned nobody edits them (the assigner adds
-    // remarks instead, and can still delete it).
-    const canEditDetails = isOwner && isSelfAdded;
+    // Task Name / Priority / Due Date are fixed once a task is submitted,
+    // self-added or assigned (2026-12-14, user's call: no moving the Due
+    // Date of an overdue task). The owner still updates Status and User's
+    // Remarks; the assigner adds remarks and can delete it.
+    const canEditDetails = false;
 
     return {
         // The assigner keeps access even if the employee later moves to
@@ -1129,11 +1130,9 @@ const updateTask = async (taskIdParam, body = {}, user) => {
         const detailColumns = changed.filter((column) => ["TaskName", "Priority", "DueDate"].includes(column));
 
         if (detailColumns.length > 0 && !permissions.canEditDetails) {
-            throw forbidden(task.AssignedBy !== null && permissions.canEditStatus
-                ? "Task Name, Priority and Due Date of a task assigned to you cannot be changed."
-                : task.AssignedBy !== null && permissions.canDelete
-                    ? "An assigned task cannot be edited. Add a remark instead, or delete it and assign a new one."
-                    : "You cannot change the Task Name, Priority or Due Date of this task.");
+            throw forbidden(task.AssignedBy !== null && permissions.canDelete && !permissions.canEditStatus
+                ? "An assigned task cannot be edited. Add a remark instead, or delete it and assign a new one."
+                : "Task Name, Priority and Due Date cannot be changed once a task is submitted.");
         }
         if (changed.includes("ResponsiblePersonID")) {
             if (!permissions.canEditResponsiblePerson) {

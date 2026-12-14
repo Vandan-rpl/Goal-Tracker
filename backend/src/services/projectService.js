@@ -425,14 +425,14 @@ const getOwnGroup = async (transaction, projectId, groupId, user) => {
 };
 
 /**
- * Change an "All members" task for every copy at once (whoever assigned
- * it): taskName, priority, dueDate. Status and remarks
- * stay per member.
+ * An "All members" task's shared details (taskName, priority, dueDate).
+ * Same rule as single tasks (taskPermissions): they are fixed once the task
+ * is submitted, so any change is refused (403). Status and remarks stay per
+ * member, on each copy.
  */
 const updateGroup = async (projectIdParam, groupIdParam, body = {}, user) => {
     const projectId = parseId(projectIdParam, "project id");
     const groupId = parseGroupId(groupIdParam);
-    const actorId = Number(user.userId);
 
     await withTransaction(async (transaction) => {
         const copies = await getOwnGroup(transaction, projectId, groupId, user);
@@ -454,21 +454,8 @@ const updateGroup = async (projectIdParam, groupIdParam, body = {}, user) => {
         if (errors.length > 0) throw validationError(errors);
 
         const changed = Object.keys(next).filter((column) => next[column] !== current[column]);
-        if (changed.length === 0) return;
-
-        const values = Object.fromEntries(changed.map((column) => [column, next[column]]));
-        const oldValue = JSON.stringify(Object.fromEntries(changed.map((column) => [column, current[column]])));
-        const newValue = JSON.stringify(values);
-
-        for (const copy of copies) {
-            await taskModel.updateTask(transaction, copy.TaskID, values);
-            await taskModel.insertActivity(transaction, {
-                taskId: copy.TaskID,
-                actionBy: actorId,
-                action: TaskAction.UPDATED,
-                oldValue,
-                newValue,
-            });
+        if (changed.length > 0) {
+            throw forbidden("Task Name, Priority and Due Date cannot be changed once a task is submitted.");
         }
     });
 

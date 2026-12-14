@@ -90,8 +90,11 @@ export default function DateInput({
         onBlur={handleBlur}
         className={`${className} pr-8`}
       />
+      {/* z-[2]: stays above the text box, which some callers (the task
+          sheets' worksheetControlClass) raise to z-[1] with a white
+          background while focused. */}
       <span
-        className={`absolute right-2 top-1/2 grid size-5 -translate-y-1/2 place-items-center text-slate-500 ${
+        className={`absolute right-2 top-1/2 z-[2] grid size-5 -translate-y-1/2 place-items-center text-slate-500 ${
           locked ? "opacity-50" : ""
         }`}
       >

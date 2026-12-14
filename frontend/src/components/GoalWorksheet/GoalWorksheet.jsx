@@ -316,7 +316,9 @@ const GoalSheetRow = ({
             placeholder="DD/MM/YYYY"
             {...fieldProps(field)}
           />
-          <span className="absolute right-2.25 top-3 grid size-4.5 place-items-center text-slate-500">
+          {/* z-[2]: above the text box, which rises to z-[1] with a white
+              background while focused (worksheetControlClass). */}
+          <span className="absolute right-2.25 top-3 z-[2] grid size-4.5 place-items-center text-slate-500">
             <CalendarDays size={16} aria-hidden="true" />
             <input
               className="absolute inset-0 size-full cursor-pointer opacity-0"
