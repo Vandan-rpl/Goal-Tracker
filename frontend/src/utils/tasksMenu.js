@@ -36,6 +36,14 @@ export const TASKS_MENU = [
     access: TASKS_ACCESS.EVERYONE,
     icon: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012-2m-6 9l2 2 4-4",
   },
+  // The CFO's own list of task names (no priority / due date).
+  {
+    key: "notes",
+    label: "My Notes",
+    path: "/tasks/notes",
+    access: TASKS_ACCESS.BUSINESS_HEAD,
+    icon: "M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z",
+  },
   {
     key: "team",
     label: "Team Tasks",

@@ -45,6 +45,7 @@ import TaskDashboard from './pages/Tasks/TaskDashboard';
 import TeamTasks from './pages/Tasks/TeamTasks';
 import AllTasks from './pages/Tasks/AllTasks';
 import AssignTask from './pages/Tasks/AssignTask';
+import TaskNotes from './pages/Tasks/TaskNotes';
 import { TASKS_DASHBOARD_PATH, TASKS_HOME_PATH } from './utils/tasksMenu';
 import {ToastContainer} from 'react-toastify';
 
@@ -166,6 +167,9 @@ function App() {
               </Route>
               <Route element={<TasksRoute menuKey="reports" />}>
                 <Route path="/tasks/reports" element={<TaskReports />} />
+              </Route>
+              <Route element={<TasksRoute menuKey="notes" />}>
+                <Route path="/tasks/notes" element={<TaskNotes />} />
               </Route>
               <Route element={<TasksRoute menuKey="assign" />}>
                 <Route path="/tasks/assign" element={<AssignTask />} />

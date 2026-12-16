@@ -3,6 +3,7 @@ const router = express.Router();
 
 const taskController = require("../controllers/taskController");
 const projectController = require("../controllers/projectController");
+const taskNoteController = require("../controllers/taskNoteController");
 const { verifyToken, verifyRole } = require("../middleware/authMiddleware");
 const { verifyTaskUser } = require("../middleware/projectCreatorMiddleware");
 const Roles = require("../constants/roles");
@@ -140,6 +141,25 @@ router.post("/sheet/import", verifyTaskUser, goalImportUpload, taskController.im
  * POST /api/v1/tasks/bulk   body: { tasks: [{ projectId?, taskName, priority, dueDate, status, userRemarks }] }
  */
 router.post("/bulk", verifyTaskUser, taskController.createTasks);
+
+/**
+ * My Notes: the CFO's own list of task names, no priority / due date
+ * (CFO only, 403 for anyone else; dbo.CFOTaskList, see taskNoteService)
+ * GET    /api/v1/tasks/notes?archived=1     (archived=1: the Archive)
+ * POST   /api/v1/tasks/notes                body: { itemName }
+ * POST   /api/v1/tasks/notes/archive-all    (Clear all)
+ * PUT    /api/v1/tasks/notes/:itemId        body: { itemName }
+ * POST   /api/v1/tasks/notes/:itemId/archive
+ * POST   /api/v1/tasks/notes/:itemId/restore
+ * DELETE /api/v1/tasks/notes/:itemId        (cleared cell: removed for good)
+ */
+router.get("/notes", verifyTaskUser, taskNoteController.getNotes);
+router.post("/notes", verifyTaskUser, taskNoteController.createNote);
+router.post("/notes/archive-all", verifyTaskUser, taskNoteController.archiveAllNotes);
+router.post("/notes/:itemId/archive", verifyTaskUser, taskNoteController.archiveNote);
+router.post("/notes/:itemId/restore", verifyTaskUser, taskNoteController.restoreNote);
+router.put("/notes/:itemId", verifyTaskUser, taskNoteController.updateNote);
+router.delete("/notes/:itemId", verifyTaskUser, taskNoteController.deleteNote);
 
 /**
  * ------------------------------------------------------------

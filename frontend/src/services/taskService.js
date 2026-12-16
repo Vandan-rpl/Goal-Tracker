@@ -270,7 +270,46 @@ export const removeProjectCreator = async (userId) => {
     return response.data.data;
 };
 
-export const getTaskApiError = (error, fallback = 'Something went wrong. Please try again.') => {
+// My Notes (CFO only): rows { ItemID, ItemName, CreatedDate, ModifiedDate },
+// oldest first. archived = true: the Archive, most recently archived first
+// (ModifiedDate = when it was archived).
+export const getTaskNotes = async (archived = false) => {
+    const response = await api.get('/tasks/notes', { params: archived ? { archived: 1 } : {} });
+    return response.data.data;
+};
+
+export const archiveTaskNote = async (itemId) => {
+    const response = await api.post(`/tasks/notes/${itemId}/archive`);
+    return response.data.data;
+};
+
+export const restoreTaskNote = async (itemId) => {
+    const response = await api.post(`/tasks/notes/${itemId}/restore`);
+    return response.data.data;
+};
+
+// Clear all: archives every task in the list. Returns { archivedCount }.
+export const archiveAllTaskNotes = async () => {
+    const response = await api.post('/tasks/notes/archive-all');
+    return response.data.data;
+};
+
+export const createTaskNote = async (itemName) => {
+    const response = await api.post('/tasks/notes', { itemName });
+    return response.data.data;
+};
+
+export const updateTaskNote = async (itemId, itemName) => {
+    const response = await api.put(`/tasks/notes/${itemId}`, { itemName });
+    return response.data.data;
+};
+
+export const deleteTaskNote = async (itemId) => {
+    const response = await api.delete(`/tasks/notes/${itemId}`);
+    return response.data.data;
+};
+
+export const getTaskApiError =(error, fallback = 'Something went wrong. Please try again.') => {
     const body = error?.response?.data;
     const details = Array.isArray(body?.errors) ? body.errors.filter(Boolean) : [];
 
