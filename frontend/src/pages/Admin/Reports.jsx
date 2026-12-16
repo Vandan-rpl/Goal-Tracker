@@ -14,8 +14,8 @@ import { useAuth } from "../../context/AuthContext";
 import TeamReports from "./TeamReports";
 
 // NOTE: no reports/analytics page existed anywhere under src/pages/Admin/
-// or src/pages/cfo/ before this (only CFOAllUsersGoals.jsx, a plain goals
-// table with no charts). `recharts` was already a dependency in
+// or src/pages/cfo/ before this (only a plain goals table with no charts,
+// since merged into Goal Review & Approval). `recharts` was already a dependency in
 // package.json — used here rather than adding a new charting library.
 
 const StatCard = ({ label, value, accent }) => (

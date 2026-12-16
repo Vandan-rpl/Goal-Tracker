@@ -77,7 +77,13 @@ const PENDING_APPROVAL_STATUSES = [
 // the Final Approved goals, so each goal matches exactly one filter. Other
 // statuses compare against @Status.
 const COMPLETION_REJECTED_STATUS = "Completion Rejected";
+// Not a stored status either: every goal past Manager/HOD approval that is
+// waiting for the CFO's final approval.
+const PENDING_CFO_APPROVAL_STATUS = "Pending CFO Approval";
 const goalStatusFilterSql = (alias, status) => {
+  if (status === PENDING_CFO_APPROVAL_STATUS) {
+    return `${alias}.GoalStatus IN ('Manager Approved', 'HOD Approved', 'Reviewed By HOD', 'Review By Business Head')`;
+  }
   if (status === COMPLETION_REJECTED_STATUS) {
     return `(${alias}.GoalStatus = 'Approved' AND ${alias}.CompletionRemark IS NOT NULL)`;
   }
@@ -1205,16 +1211,26 @@ const getAllEmployeeGoals = async (req, res) => {
             FROM dbo.Users u
             JOIN dbo.Goals g ON g.UserID = u.UserID
             WHERE u.IsActive = 1
-              AND g.GoalStatus IN (
-              'HOD Approved',
-              'Manager Approved',
-              'Reviewed By HOD',
-              'Review By Business Head',
-              'Business Head Approved',
-              'Approved',
-              'Completion Submitted',
-              'Completed'
-            )
+              AND (
+                g.GoalStatus IN (
+                  'HOD Approved',
+                  'Manager Approved',
+                  'Reviewed By HOD',
+                  'Review By Business Head',
+                  'Business Head Approved',
+                  'Approved',
+                  'Completion Submitted',
+                  'Completed'
+                )
+                -- Submitted goals of the requester's direct reports (no
+                -- Reporting Manager or HOD): they wait for the CFO alone.
+                OR (
+                  g.GoalStatus = 'Submitted'
+                  AND u.ReportingManagerID IS NULL
+                  AND u.HODID IS NULL
+                  AND u.BusinessHeadID = @ManagerID
+                )
+              )
     `;
 
     if (quarter) {
@@ -1223,7 +1239,12 @@ const getAllEmployeeGoals = async (req, res) => {
     }
 
     if (status) {
-      query += ` AND ${goalStatusFilterSql("g", status)}`;
+      // On this screen the only Submitted goals are the direct reports'
+      // above, which also wait for the CFO.
+      query +=
+        status === PENDING_CFO_APPROVAL_STATUS
+          ? ` AND (${goalStatusFilterSql("g", status)} OR g.GoalStatus = 'Submitted')`
+          : ` AND ${goalStatusFilterSql("g", status)}`;
       request.input("Status", sql.VarChar, status);
     }
 

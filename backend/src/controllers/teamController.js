@@ -4,10 +4,9 @@ const { canApproveOrRejectGoal } = require("./goalController");
 const { isGoLiveOpenQuarter } = require("../utils/fiscalQuarter");
 const { getGoalStatusLabel } = require("../constants/goalConstants");
 
-// Goals waiting for approval, which drive the dot on Goal Review & Approval.
-// CFO: anything not yet finally approved. Manager/HOD: only "Submitted",
-// the one status they can act on.
-const CFO_PENDING_STATUSES = ["Submitted", "Manager Approved", "HOD Approved"];
+// Goals waiting for a Manager/HOD's approval, which drive the dot on their
+// Goal Review & Approval tree: only "Submitted", the one status they can
+// act on. (The CFO gets a flat list with its own pending count instead.)
 const MANAGER_HOD_PENDING_STATUSES = ["Submitted"];
 
 // Pending: active users with a goal waiting for approval.
@@ -64,30 +63,56 @@ const getTeamMembers = async (req, res) => {
     const request = pool.request();
     request.input("ManagerID", sql.Int, managerId);
 
-    const PENDING_CTE = pendingCte(
-      loggedInRole === "BUSINESSHEAD" ? CFO_PENDING_STATUSES : MANAGER_HOD_PENDING_STATUSES,
-    );
+    const PENDING_CTE = pendingCte(MANAGER_HOD_PENDING_STATUSES);
 
     let query = "";
     if (isBusinessHeadRootView) {
-      query = `${PENDING_CTE}
+      // The CFO gets one flat list (no tree): the people at the top of
+      // their tree (direct reports, or reporting to them as Manager/HOD)
+      // plus everyone below those, walked down the Reporting Manager / HOD
+      // links. PendingGoals counts goals waiting for the CFO's approval:
+      // Manager/HOD approved ones, and Submitted ones of direct reports
+      // (no Manager or HOD), the same goals the CFO can approve.
+      // Most pending first.
+      query = `
+                WITH Scope AS (
+                  SELECT u.UserID, 0 AS Depth
+                  FROM dbo.Users u
+                  WHERE u.BusinessHeadID = @ManagerID
+                    AND u.IsActive = 1
+                    AND u.UserID <> @ManagerID
+                    AND (
+                        (u.ReportingManagerID IS NULL AND u.HODID IS NULL)
+                        OR u.ReportingManagerID = @ManagerID
+                        OR u.HODID = @ManagerID
+                    )
+                  UNION ALL
+                  SELECT sub.UserID, s.Depth + 1
+                  FROM Scope s
+                  INNER JOIN dbo.Users sub
+                    ON sub.IsActive = 1
+                   AND (sub.ReportingManagerID = s.UserID OR sub.HODID = s.UserID)
+                  WHERE sub.UserID <> @ManagerID AND sub.UserID <> s.UserID AND s.Depth < 15
+                )
                 SELECT u.UserID, u.FirstName, u.LastName, u.Designation, u.Role,
-                ${PENDING_COLUMNS}
-                (SELECT COUNT(*) FROM dbo.Goals g WHERE g.UserID = u.UserID AND g.GoalStatus <> 'Draft') AS TotalGoals,
-                CASE WHEN EXISTS (
-                    SELECT 1 FROM dbo.Users sub
-                    WHERE sub.IsActive = 1
-                      AND (sub.ReportingManagerID = u.UserID OR sub.HODID = u.UserID)
-                ) THEN 1 ELSE 0 END AS HasDirectReports
+                  LTRIM(RTRIM(CONCAT(rm.FirstName, ' ', rm.LastName))) AS ReportingManagerName,
+                  (SELECT COUNT(*) FROM dbo.Goals g WHERE g.UserID = u.UserID AND g.GoalStatus <> 'Draft') AS TotalGoals,
+                  (SELECT COUNT(*) FROM dbo.Goals g
+                    WHERE g.UserID = u.UserID
+                      AND (
+                        g.GoalStatus IN ('Manager Approved', 'HOD Approved', 'Reviewed By HOD', 'Review By Business Head')
+                        OR (
+                          g.GoalStatus = 'Submitted'
+                          AND u.ReportingManagerID IS NULL
+                          AND u.HODID IS NULL
+                          AND u.BusinessHeadID = @ManagerID
+                        )
+                      )
+                  ) AS PendingGoals
                 FROM dbo.Users u
-                WHERE u.BusinessHeadID = @ManagerID
-                  AND u.IsActive = 1
-                  AND u.UserID <> @ManagerID
-                  AND (
-                      (u.ReportingManagerID IS NULL AND u.HODID IS NULL)
-                      OR u.ReportingManagerID = @ManagerID
-                      OR u.HODID = @ManagerID
-                  )
+                LEFT JOIN dbo.Users rm ON rm.UserID = u.ReportingManagerID
+                WHERE u.UserID IN (SELECT UserID FROM Scope)
+                ORDER BY PendingGoals DESC, u.FirstName, u.LastName
             `;
     } else {
       query = `${PENDING_CTE}

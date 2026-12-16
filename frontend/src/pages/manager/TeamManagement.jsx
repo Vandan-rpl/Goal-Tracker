@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
 import {
+  getCfoApprovalWindow,
   getCurrentFiscalQuarterValue,
   getFiscalQuarterOptions,
   formatQuarterLabel,
@@ -163,6 +164,161 @@ const TeamRow = ({ user, depth, onViewGoals, showPending }) => {
             showPending={showPending}
           />
         ))}
+    </>
+  );
+};
+
+// The CFO's people as one flat list (no tree): the server sends everyone in
+// their tree with PendingGoals (goals waiting for the CFO's approval), most
+// pending first. Search by name/designation and narrow to pending only.
+const CfoUserList = ({ users, loading, onViewGoals }) => {
+  const [search, setSearch] = useState("");
+  const [pendingOnly, setPendingOnly] = useState(false);
+  const approvalWindow = getCfoApprovalWindow();
+
+  const pendingUserCount = users.filter((u) => u.PendingGoals > 0).length;
+  const visibleUsers = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return users.filter((u) => {
+      if (pendingOnly && !(u.PendingGoals > 0)) return false;
+      if (!term) return true;
+      return [u.FirstName, u.LastName, `${u.FirstName} ${u.LastName}`, u.Designation]
+        .some((value) => String(value || "").toLowerCase().includes(term));
+    });
+  }, [users, search, pendingOnly]);
+
+  return (
+    <>
+      <div
+        className={`mb-4 rounded-lg border p-4 text-sm font-medium ${
+          approvalWindow.isOpen
+            ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+            : "border-amber-200 bg-amber-50 text-amber-900"
+        }`}
+        role="status"
+      >
+        {approvalWindow.isOpen
+          ? "Your approvals are open through "
+          : "Your approvals are open only from day 1 to the end of the last month of each quarter. This quarter's window is "}
+        {formatDisplayDate(approvalWindow.startDate)} through{" "}
+        {formatDisplayDate(approvalWindow.endDate)}.
+      </div>
+
+      <div className="flex flex-wrap items-center gap-4 mb-4">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search employee or designation"
+          className="w-full sm:w-80 border border-gray-200 rounded-lg bg-white px-3 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        <label className="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={pendingOnly}
+            onChange={(e) => setPendingOnly(e.target.checked)}
+            className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+          />
+          Pending for approval
+          <span className="text-gray-400">({pendingUserCount} employees)</span>
+        </label>
+      </div>
+
+      <div className="bg-white shadow rounded-lg overflow-hidden mb-6">
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                  User Name
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                  Post / Role
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                  Reporting Manager
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                  Submitted Goals
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                  Pending Your Approval
+                </th>
+                <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                  Action
+                </th>
+              </tr>
+            </thead>
+            <tbody className="bg-white divide-y divide-gray-200">
+              {loading ? (
+                <tr>
+                  <td colSpan="6" className="px-6 py-12 text-center text-sm text-gray-500">
+                    Loading employees...
+                  </td>
+                </tr>
+              ) : visibleUsers.length > 0 ? (
+                visibleUsers.map((user) => {
+                  const name = `${user.FirstName} ${user.LastName}`;
+                  return (
+                    <tr
+                      key={user.UserID}
+                      onClick={() => onViewGoals(user.UserID, name)}
+                      className={`cursor-pointer transition ${
+                        user.PendingGoals > 0 ? "bg-amber-50/40 hover:bg-amber-50" : "hover:bg-gray-50"
+                      }`}
+                    >
+                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                        {name}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {user.Designation || getRoleLabel(user.Role)}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {user.ReportingManagerName || "-"}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                        <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-semibold">
+                          {user.TotalGoals} Submitted
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm">
+                        {user.PendingGoals > 0 ? (
+                          <span className="px-2.5 py-1 bg-amber-100 text-amber-800 rounded-full text-xs font-semibold">
+                            {user.PendingGoals} Pending
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">-</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onViewGoals(user.UserID, name);
+                          }}
+                          className="text-indigo-600 hover:text-indigo-900 font-semibold bg-indigo-50 px-3 py-1.5 rounded-md transition hover:bg-indigo-100 cursor-pointer"
+                        >
+                          View Goals
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan="6" className="px-6 py-12 text-center text-sm text-gray-500">
+                    {users.length === 0
+                      ? "No employees found under you."
+                      : pendingOnly
+                        ? "No employees with goals pending your approval."
+                        : "No employees match your search."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </>
   );
 };
@@ -358,7 +514,13 @@ const TeamManagement = () => {
         <CompletionRequests />
       )}
 
-      {!selectedUser ? (
+      {!selectedUser && role === "BUSINESSHEAD" ? (
+        <CfoUserList
+          users={users}
+          loading={loading}
+          onViewGoals={handleViewGoals}
+        />
+      ) : !selectedUser ? (
         <div className="bg-white shadow rounded-lg overflow-hidden mb-6">
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-gray-200">
@@ -395,7 +557,7 @@ const TeamManagement = () => {
                       user={user}
                       depth={0}
                       onViewGoals={handleViewGoals}
-                      showPending={["BUSINESSHEAD", "MANAGER", "HOD"].includes(role)}
+                      showPending={["MANAGER", "HOD"].includes(role)}
                     />
                   ))
                 ) : (

@@ -25,7 +25,6 @@ import ListEmployees from './pages/Admin/ListEmployees';
 import Reports from './pages/Admin/Reports';
 import ReviewEmployeeGoal from './pages/manager/ReviewEmployeeGoal';
 import TeamManagement from './pages/manager/TeamManagement'; 
-import CFOAllUsersGoals from './pages/cfo/CFOAllUsersGoals';
 import Notifications from './pages/Notifications/Notifications';
 import IdeasRoute from './components/IdeasRoute';
 import ShareIdea from './pages/Ideas/ShareIdea';
@@ -111,7 +110,8 @@ function App() {
 
               {/* CFO Route */}
               <Route element={<ProtectedRoute allowedRoles={BUSINESS_HEAD_ROLES} />}>
-                <Route path="/cfo/all-goals" element={<CFOAllUsersGoals />} />
+                {/* All Goals was merged into Goal Review & Approval. */}
+                <Route path="/cfo/all-goals" element={<Navigate to="/manager/team-management" replace />} />
               </Route>
               </Route>
 

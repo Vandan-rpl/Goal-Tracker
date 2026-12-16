@@ -32,7 +32,6 @@ import ReviewEmployeeGoal from '../pages/manager/ReviewEmployeeGoal';
 import TeamManagement from '../pages/manager/TeamManagement';
 
 // CFO Pages
-import CFOAllUsersGoals from '../pages/cfo/CFOAllUsersGoals';
 
 const AppRoutes = () => {
   return (
@@ -72,7 +71,7 @@ const AppRoutes = () => {
 
               {/* CFO Specific Routes */}
               <Route element={<ProtectedRoute allowedRoles={['CFO', 'BusinessHead', 'Admin']} />}>
-                <Route path="/cfo/all-goals" element={<CFOAllUsersGoals />} />
+                <Route path="/cfo/all-goals" element={<Navigate to="/manager/team-management" replace />} />
               </Route>
             </Route>
           </Route>
