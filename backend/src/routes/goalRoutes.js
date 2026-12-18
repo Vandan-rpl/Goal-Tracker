@@ -17,6 +17,7 @@ const {
     downloadGoalSheetTemplate,
     importGoalSheet,
     updateGoal,
+    saveGoalWeightages,
     deleteGoal,
     changeGoalStatus,
     submitGoalReview,
@@ -54,6 +55,10 @@ router.post('/sheet/import', goalImportUpload, importGoalSheet);
 
 // Rejected goals sheet: revise a quarter's rejected goals together and
 // resubmit them in one go. Keep above the '/:id' routes.
+// Edit Goal (approver): a quarter's goal and sub-goal weightages saved
+// together at 100%. Keep above the '/:id' routes.
+router.put('/weightages', saveGoalWeightages);
+
 router.get('/rejected-sheet', getRejectedGoalSheet);
 router.put('/rejected-sheet', saveRejectedGoalSheet);
 

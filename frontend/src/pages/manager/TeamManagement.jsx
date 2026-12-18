@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
 import {
   getCfoApprovalWindow,
   getCurrentFiscalQuarterValue,
+  getManagerHodApprovalWindow,
+  getReviewQuarterValue,
   getFiscalQuarterOptions,
+  formatFiscalQuarterLabel,
   formatQuarterLabel,
 } from "../../utils/fiscalQuarter";
 import useAuth from "../../hooks/useAuth";
@@ -37,144 +40,32 @@ const STATUS_BADGE_CLASSES = {
   Cancelled: "bg-gray-200 text-gray-700",
 };
 const DEFAULT_STATUS_BADGE_CLASS = "bg-gray-100 text-gray-800";
-const QUARTER_OPTIONS = getFiscalQuarterOptions();
+// The quarter whose goals are being added and approved now: the user's goal
+// list opens filtered to it.
+const REVIEW_QUARTER = getReviewQuarterValue();
+const QUARTER_OPTIONS = (() => {
+  const options = getFiscalQuarterOptions();
+  return options.some((option) => option.value === REVIEW_QUARTER)
+    ? options
+    : [...options, { value: REVIEW_QUARTER, label: formatFiscalQuarterLabel(REVIEW_QUARTER) }];
+})();
+// URL value for "All Quarters" (no ?quarter= means the review quarter).
+const ALL_QUARTERS_PARAM = "all";
 
-// Dot on a row: this user has a goal waiting for approval (for a
-// Manager/HOD, a submitted goal awaiting their approval), or
-// someone below them in the tree does (shown on every manager above them).
-const PendingDot = ({ user }) => {
-  const own = Boolean(user.HasPendingGoals);
-  const team = Boolean(user.TeamHasPendingGoals);
-  if (!own && !team) return null;
-
-  const title = own && team
-    ? "Goal waiting for approval, also in their team"
-    : own
-      ? "Goal waiting for approval"
-      : "A team member has a goal waiting for approval";
-
-  return (
-    <span
-      title={title}
-      aria-label={title}
-      className="ml-2 inline-block h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-amber-100 align-middle"
-    />
-  );
-};
-
-// Recursive row component: renders one user, and — if expanded — renders
-// its own direct reports as nested TeamRow instances underneath it.
-const TeamRow = ({ user, depth, onViewGoals, showPending }) => {
-  const [expanded, setExpanded] = useState(false);
-  const [children, setChildren] = useState([]);
-  const [loadingChildren, setLoadingChildren] = useState(false);
-  const [fetchedOnce, setFetchedOnce] = useState(false);
-
-  const toggleExpand = async () => {
-    if (!expanded && !fetchedOnce) {
-      setLoadingChildren(true);
-      try {
-        const response = await fetch(
-          `${import.meta.env.VITE_API_URL}/teams/members/${user.UserID}`,
-          {
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${localStorage.getItem("token")}`,
-            },
-          },
-        );
-
-        const contentType = response.headers.get("content-type");
-        if (!contentType || !contentType.includes("application/json")) {
-          throw new Error("Server returned non-JSON response.");
-        }
-
-        const result = await response.json();
-        if (result.success) {
-          setChildren(result.data);
-        }
-        setFetchedOnce(true);
-      } catch (error) {
-        console.error("Error fetching sub-team:", error);
-      } finally {
-        setLoadingChildren(false);
-      }
-    }
-    setExpanded((prev) => !prev);
-  };
-
-  return (
-    <>
-      <tr className="hover:bg-gray-50 transition">
-        <td
-          className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900"
-          style={{ paddingLeft: `${depth * 24 + 24}px` }}
-        >
-          {user.HasDirectReports ? (
-            <button
-              onClick={toggleExpand}
-              className="mr-2 w-4 inline-block text-gray-500 hover:text-gray-800"
-            >
-              {expanded ? "▾" : "▸"}
-            </button>
-          ) : (
-            <span className="mr-2 w-4 inline-block"></span>
-          )}
-          {user.FirstName} {user.LastName}
-          {showPending && <PendingDot user={user} />}
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-          {user.Designation || getRoleLabel(user.Role)}
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-          <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-semibold">
-            {user.TotalGoals} Submitted
-          </span>
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-          <button
-            onClick={() =>
-              onViewGoals(user.UserID, `${user.FirstName} ${user.LastName}`)
-            }
-            className="text-indigo-600 hover:text-indigo-900 font-semibold bg-indigo-50 px-3 py-1.5 rounded-md transition hover:bg-indigo-100 cursor-pointer"
-          >
-            View Goals
-          </button>
-        </td>
-      </tr>
-
-      {loadingChildren && (
-        <tr>
-          <td
-            colSpan="4"
-            className="px-6 py-2 text-center text-xs text-gray-400"
-          >
-            Loading team...
-          </td>
-        </tr>
-      )}
-
-      {expanded &&
-        children.map((child) => (
-          <TeamRow
-            key={child.UserID}
-            user={child}
-            depth={depth + 1}
-            onViewGoals={onViewGoals}
-            showPending={showPending}
-          />
-        ))}
-    </>
-  );
-};
-
-// The CFO's people as one flat list (no tree): the server sends everyone in
-// their tree with PendingGoals (goals waiting for the CFO's approval), most
-// pending first. Search by name/designation and narrow to pending only.
-const CfoUserList = ({ users, loading, onViewGoals }) => {
+// The reviewer's people as one flat list (no tree): the server sends
+// everyone in their tree with PendingGoals (goals waiting for the logged-in
+// user's approval: Manager/HOD approved ones for the CFO, Submitted ones of
+// direct reports for a Manager/HOD), most pending first. Search by
+// name/designation and narrow to pending only.
+const ReviewUserList = ({ users, loading, onViewGoals, isCfo }) => {
   const [search, setSearch] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
-  const approvalWindow = getCfoApprovalWindow();
+  const approvalWindow = isCfo
+    ? getCfoApprovalWindow()
+    : getManagerHodApprovalWindow();
+  const windowRule = isCfo
+    ? "from day 1 to the end of the last month of each quarter"
+    : "from day 1 to day 15 of the last month of each quarter";
 
   const pendingUserCount = users.filter((u) => u.PendingGoals > 0).length;
   const visibleUsers = useMemo(() => {
@@ -199,7 +90,7 @@ const CfoUserList = ({ users, loading, onViewGoals }) => {
       >
         {approvalWindow.isOpen
           ? "Your approvals are open through "
-          : "Your approvals are open only from day 1 to the end of the last month of each quarter. This quarter's window is "}
+          : `Your approvals are open only ${windowRule}. This quarter's window is `}
         {formatDisplayDate(approvalWindow.startDate)} through{" "}
         {formatDisplayDate(approvalWindow.endDate)}.
       </div>
@@ -335,6 +226,7 @@ const getLoggedInUserId = () => {
 
 const TeamManagement = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const loggedInUserId = getLoggedInUserId();
   const role = String(user?.Role || user?.role || "").toUpperCase();
   const [users, setUsers] = useState([]);
@@ -350,12 +242,15 @@ const TeamManagement = () => {
     [selectedUserId, searchParams],
   );
   // Quarter filter for the user's goals ("" = all), also kept in the URL.
-  const quarterFilter = searchParams.get("quarter") || "";
+  // Opening a user starts on the review quarter (no ?quarter= in the URL);
+  // "All Quarters" is kept as ?quarter=all.
+  const quarterParam = searchParams.get("quarter");
+  const quarterFilter =
+    quarterParam === ALL_QUARTERS_PARAM ? "" : quarterParam || REVIEW_QUARTER;
 
   const setQuarterFilter = (value) => {
     const next = new URLSearchParams(searchParams);
-    if (value) next.set("quarter", value);
-    else next.delete("quarter");
+    next.set("quarter", value || ALL_QUARTERS_PARAM);
     setSearchParams(next, { replace: true });
   };
   const [goals, setGoals] = useState([]);
@@ -508,72 +403,20 @@ const TeamManagement = () => {
         </div>
       )}
 
-      {/* /teams/members returns only people whose Reporting Manager or HOD
-          is the logged-in user (except for the CFO's root view). */}
-      {!selectedUser && role !== "BUSINESSHEAD" && users.length > 0 && (
+      {/* /teams/members returns everyone below the logged-in user (empty
+          when they have no reports). The CFO always sees completion
+          requests: they approve them for users with no Reporting Manager. */}
+      {!selectedUser && (role === "BUSINESSHEAD" || users.length > 0) && (
         <CompletionRequests />
       )}
 
-      {!selectedUser && role === "BUSINESSHEAD" ? (
-        <CfoUserList
+      {!selectedUser ? (
+        <ReviewUserList
           users={users}
           loading={loading}
           onViewGoals={handleViewGoals}
+          isCfo={role === "BUSINESSHEAD"}
         />
-      ) : !selectedUser ? (
-        <div className="bg-white shadow rounded-lg overflow-hidden mb-6">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
-                    User Name
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
-                    Post / Role
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
-                    Submitted Goals
-                  </th>
-                  <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
-                    Action
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {loading ? (
-                  <tr>
-                    <td
-                      colSpan="4"
-                      className="px-6 py-12 text-center text-sm text-gray-500"
-                    >
-                      Loading team members...
-                    </td>
-                  </tr>
-                ) : users.length > 0 ? (
-                  users.map((user) => (
-                    <TeamRow
-                      key={user.UserID}
-                      user={user}
-                      depth={0}
-                      onViewGoals={handleViewGoals}
-                      showPending={["MANAGER", "HOD"].includes(role)}
-                    />
-                  ))
-                ) : (
-                  <tr>
-                    <td
-                      colSpan="4"
-                      className="px-6 py-12 text-center text-sm text-gray-500"
-                    >
-                      No team members found under your management.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
       ) : (
         <div>
           <div className="flex justify-between items-center mb-4">
@@ -674,12 +517,16 @@ const TeamManagement = () => {
                     </tr>
                   ) : filteredGoals.length > 0 ? (
                     filteredGoals.map((goal) => (
+                      // Clicking a goal opens its page: description, joint
+                      // accountability users, sub goals, and Approve / Reject.
                       <tr
                         key={goal.GoalID}
-                        className="hover:bg-gray-50/50 transition"
+                        onClick={() => navigate(`/goals/view/${goal.GoalID}`)}
+                        className="hover:bg-indigo-50/40 transition cursor-pointer"
+                        title="Click to view goal details"
                       >
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <div className="text-sm font-bold text-gray-900">
+                          <div className="text-sm font-bold text-gray-900 hover:text-indigo-700">
                             #{goal.GoalNumber} - {goal.GoalTitle}
                           </div>
                           <div className="text-xs text-gray-400">
@@ -720,12 +567,15 @@ const TeamManagement = () => {
                             {getGoalStatusLabelOf(goal)}
                           </span>
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-3">
+                        <td
+                          className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-3"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           {(() => {
                             const actions = getGoalReviewActions(goal, role);
                             const busy = actionGoalId === goal.GoalID;
                             // Edit / Approve / Reject available: no View link
-                            // (Edit opens the goal anyway).
+                            // (clicking the row opens the goal anyway).
                             const showView = !(actions.canEdit && actions.canApproveReject);
                             return (
                               <>

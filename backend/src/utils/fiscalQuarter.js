@@ -196,7 +196,7 @@ function toDateKey(value) {
     check.getFullYear() !== year ||
     check.getMonth() !== month - 1 ||
     check.getDate() !== day
-  ) {
+  ) { 
     return null;
   }
   return `${match[1]}-${match[2]}-${match[3]}`;

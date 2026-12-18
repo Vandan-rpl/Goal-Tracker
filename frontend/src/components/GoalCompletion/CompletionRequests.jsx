@@ -10,7 +10,7 @@ const formatDate = (value) =>
   value ? formatDisplayDate(value) : "N/A";
 
 // Goals awaiting completion approval from the logged-in Reporting Manager
-// (or HOD). The caller decides visibility; the backend re-checks the approver.
+// (or the CFO for users with no Reporting Manager). The caller decides visibility; the backend re-checks the approver.
 export default function CompletionRequests() {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -143,9 +143,6 @@ export default function CompletionRequests() {
               <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
                 Requested
               </th>
-              <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
-                Progress
-              </th>
               <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
                 Actions
               </th>
@@ -155,7 +152,7 @@ export default function CompletionRequests() {
             {loading ? (
               <tr>
                 <td
-                  colSpan="7"
+                  colSpan="6"
                   className="px-6 py-12 text-center text-sm text-gray-500"
                 >
                   Loading completion requests...
@@ -164,7 +161,7 @@ export default function CompletionRequests() {
             ) : requests.length === 0 ? (
               <tr>
                 <td
-                  colSpan="7"
+                  colSpan="6"
                   className="px-6 py-12 text-center text-sm text-gray-500"
                 >
                   No goals are awaiting completion approval.
@@ -172,7 +169,6 @@ export default function CompletionRequests() {
               </tr>
             ) : (
               requests.map((request) => {
-                const subGoalCount = Number(request.SubGoalCount || 0);
                 const isBusy = busyGoalId === request.GoalID;
                 return (
                   <tr
@@ -198,11 +194,6 @@ export default function CompletionRequests() {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                       {formatDate(request.CompletionRequestedDate)}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                      {subGoalCount > 0
-                        ? `${Number(request.CompletedSubGoalCount || 0)}/${subGoalCount} steps done`
-                        : "—"}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
                       <button

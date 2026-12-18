@@ -4,9 +4,10 @@ const { canApproveOrRejectGoal } = require("./goalController");
 const { isGoLiveOpenQuarter } = require("../utils/fiscalQuarter");
 const { getGoalStatusLabel } = require("../constants/goalConstants");
 
-// Goals waiting for a Manager/HOD's approval, which drive the dot on their
-// Goal Review & Approval tree: only "Submitted", the one status they can
-// act on. (The CFO gets a flat list with its own pending count instead.)
+// Goals waiting for a Manager/HOD's approval, which drive the dot when one
+// person's direct reports are fetched (GET /members/:userId): only
+// "Submitted", the one status they can act on. (The logged-in user's own
+// view is a flat list with its own pending count instead.)
 const MANAGER_HOD_PENDING_STATUSES = ["Submitted"];
 
 // Pending: active users with a goal waiting for approval.
@@ -114,7 +115,42 @@ const getTeamMembers = async (req, res) => {
                 WHERE u.UserID IN (SELECT UserID FROM Scope)
                 ORDER BY PendingGoals DESC, u.FirstName, u.LastName
             `;
+    } else if (managerId === loggedInId) {
+      // Manager/HOD root view: the same flat list as the CFO. Their direct
+      // reports (Reporting Manager or HOD is them) plus everyone below
+      // those, walked down the same links. PendingGoals counts Submitted
+      // goals of their direct reports, the only goals they can approve.
+      // Most pending first.
+      query = `
+                WITH Scope AS (
+                  SELECT u.UserID, 0 AS Depth
+                  FROM dbo.Users u
+                  WHERE u.IsActive = 1
+                    AND (u.ReportingManagerID = @ManagerID OR u.HODID = @ManagerID)
+                    AND u.UserID <> @ManagerID
+                  UNION ALL
+                  SELECT sub.UserID, s.Depth + 1
+                  FROM Scope s
+                  INNER JOIN dbo.Users sub
+                    ON sub.IsActive = 1
+                   AND (sub.ReportingManagerID = s.UserID OR sub.HODID = s.UserID)
+                  WHERE sub.UserID <> @ManagerID AND sub.UserID <> s.UserID AND s.Depth < 15
+                )
+                SELECT u.UserID, u.FirstName, u.LastName, u.Designation, u.Role,
+                  LTRIM(RTRIM(CONCAT(rm.FirstName, ' ', rm.LastName))) AS ReportingManagerName,
+                  (SELECT COUNT(*) FROM dbo.Goals g WHERE g.UserID = u.UserID AND g.GoalStatus <> 'Draft') AS TotalGoals,
+                  (SELECT COUNT(*) FROM dbo.Goals g
+                    WHERE g.UserID = u.UserID
+                      AND g.GoalStatus = 'Submitted'
+                      AND (u.ReportingManagerID = @ManagerID OR u.HODID = @ManagerID)
+                  ) AS PendingGoals
+                FROM dbo.Users u
+                LEFT JOIN dbo.Users rm ON rm.UserID = u.ReportingManagerID
+                WHERE u.UserID IN (SELECT UserID FROM Scope)
+                ORDER BY PendingGoals DESC, u.FirstName, u.LastName
+            `;
     } else {
+      // Expanding one person's direct reports (GET /members/:userId).
       query = `${PENDING_CTE}
                 SELECT u.UserID, u.FirstName, u.LastName, u.Designation, u.Role,
                 ${PENDING_COLUMNS}
@@ -169,6 +205,17 @@ const getUserGoals = async (req, res) => {
       requesterRole === "CFO" ||
       requesterRole === "ADMIN" ||
       (await canApproveOrRejectGoal(requesterUserId, userId));
+    const owner = (
+      await pool
+        .request()
+        .input("OwnerUserID", sql.Int, userId)
+        .query(
+          "SELECT ReportingManagerID, HODID FROM dbo.Users WHERE UserID = @OwnerUserID",
+        )
+    ).recordset[0];
+    const ownerHasFirstStageApprover = Boolean(
+      owner && (owner.ReportingManagerID || owner.HODID),
+    );
 
     return res.status(200).json({
       success: true,
@@ -176,6 +223,7 @@ const getUserGoals = async (req, res) => {
         ...goal,
         IsGoalOwner: Number(requesterUserId) === Number(goal.UserID),
         CanApproveOrReject: canApproveOrReject,
+        OwnerHasFirstStageApprover: ownerHasFirstStageApprover,
         ApprovalWindowExempt: isGoLiveOpenQuarter(goal.Quarter),
       })),
     });

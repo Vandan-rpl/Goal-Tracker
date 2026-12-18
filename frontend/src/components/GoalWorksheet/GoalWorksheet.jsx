@@ -149,6 +149,8 @@ const subGoalStatusClass = (status) =>
 // - row: a row from createGoalRow.
 // - editableFields: the GOAL_SHEET_FIELDS this row may change. The rest
 //   render read-only in the same cells. Goal No. is always read-only.
+//   "SubGoalWeightage" (without "SubGoals") makes only the existing
+//   sub-goals' weightages editable: no title changes, adding or removing.
 // - onChange(field, updater): apply `updater(row) => row` to this row and
 //   mark `field` as touched.
 // - errors: messages to show, keyed by field name.
@@ -519,13 +521,27 @@ const GoalSheetRow = ({
                     readOnly
                   />
                   <div className="relative w-17 shrink-0 border-l border-[#e4e9f0]">
-                    <input
-                      className={`${worksheetControlClass} pr-6 text-right`}
-                      aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} weightage (part of this goal's weightage)`}
-                      type="text"
-                      value={subGoal.Weightage}
-                      readOnly
-                    />
+                    {isEditable("SubGoalWeightage") ? (
+                      <input
+                        className={`${worksheetControlClass} pr-6 text-right`}
+                        aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} weightage (part of this goal's weightage)`}
+                        type="number"
+                        min="0.01"
+                        max={subGoalWeightage.target ?? 100}
+                        step="0.01"
+                        name="Weightage"
+                        value={subGoal.Weightage}
+                        onChange={(e) => handleSubGoalChange(subGoal.key, e)}
+                      />
+                    ) : (
+                      <input
+                        className={`${worksheetControlClass} pr-6 text-right`}
+                        aria-label={`Goal ${goalNumber} sub-goal ${subIndex + 1} weightage (part of this goal's weightage)`}
+                        type="text"
+                        value={subGoal.Weightage}
+                        readOnly
+                      />
+                    )}
                     <span
                       className="pointer-events-none absolute right-2.5 top-3.5 text-[11px] text-slate-500"
                       aria-hidden="true"
@@ -573,10 +589,19 @@ const GoalSheetRow = ({
                   </span>
                 )}
               </div>
+            ) : row.SubGoals.length === 0 ? (
+              <p className="px-2.5 py-2.5 text-[11px] text-slate-500">
+                No sub-goals
+              </p>
             ) : (
-              row.SubGoals.length === 0 && (
-                <p className="px-2.5 py-2.5 text-[11px] text-slate-500">
-                  No sub-goals
+              isEditable("SubGoalWeightage") && (
+                <p
+                  className={`px-2.5 py-2.5 text-[10px] ${!subGoalWeightage.isComplete ? "font-semibold text-[#b3403f]" : "text-slate-500"}`}
+                  aria-live="polite"
+                >
+                  {subGoalWeightage.target === null
+                    ? `Allocated ${subGoalWeightage.allocated.toFixed(2)}% · Set goal weightage`
+                    : `Allocated ${subGoalWeightage.allocated.toFixed(2)}% of ${subGoalWeightage.target.toFixed(2)}% · Remaining ${subGoalWeightage.remaining.toFixed(2)}%`}
                 </p>
               )
             )}

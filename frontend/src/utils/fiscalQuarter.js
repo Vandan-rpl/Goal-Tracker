@@ -165,6 +165,17 @@ export const getFiscalQuarterDateRange = (dateValue = new Date()) => {
   };
 };
 
+// The quarter whose goals are being added and approved on `date`: every goal
+// window (Add Goal, Manager/HOD and CFO approval) runs in a quarter's last
+// month for the NEXT quarter, so during that month it is the next quarter;
+// otherwise the current one.
+export const getReviewQuarterValue = (date = new Date()) => {
+  const isLastMonthOfQuarter = date.getMonth() % 3 === 2;
+  return isLastMonthOfQuarter
+    ? getNextFiscalQuarterDateRange(date).quarter
+    : getCurrentFiscalQuarterValue(date);
+};
+
 // Bounds of the fiscal quarter after the one containing `dateValue`. Goal
 // entry opens before the quarter ends, so new goals target the next quarter.
 export const getNextFiscalQuarterDateRange = (dateValue = new Date()) => {

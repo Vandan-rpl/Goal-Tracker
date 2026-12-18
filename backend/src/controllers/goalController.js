@@ -317,6 +317,9 @@ const logGoalHistory = async (
 // Helper: fetch a user's basic contact/hierarchy info in one place.
 // Reused by the notification call sites below so we don't repeat the same
 // Users lookup query four different ways.
+const hasFirstStageApprover = (owner) =>
+  Boolean(owner && (owner.ReportingManagerID || owner.HODID));
+
 const getUserContact = async (pool, userId) => {
   const result = await pool.request().input("UserID", sql.Int, userId).query(`
             SELECT UserID, FirstName, LastName, Email, ReportingManagerID, HODID, BusinessHeadID
@@ -1520,6 +1523,9 @@ const getGoalById = async (req, res) => {
           ? await jointAccountabilityModel.getJointAccountabilitiesByGoalId(id)
           : [],
         CanApproveOrReject: canApproveOrReject,
+        // A Submitted goal goes to the RM/HOD first; the CFO acts on it only
+        // when the employee has neither.
+        OwnerHasFirstStageApprover: hasFirstStageApprover(ownerHierarchy),
         ApprovalWindowExempt: isGoLiveOpenQuarter(goal.Quarter),
         IsJointParticipant: isJointParticipant,
         IsSubGoalJointOnly: isSubGoalJointOnly,
@@ -2303,11 +2309,15 @@ const updateGoal = async (req, res) => {
     //    Cancelled): no one. Dates are locked for good.
     const isGoalOwner = Number(existingGoal.UserID) === Number(userId);
     const isApprover = isEnterpriseGoalManager || isTeamGoalManager;
+    // A Reporting Manager / HOD edits only before approving (Submitted);
+    // once they approve, only the CFO/Business Head can edit it.
     const canEditAllFields =
       (isGoalOwner && GOAL_OWNER_EDITABLE_STATUSES.includes(currentStatus)) ||
       (isApprover &&
         !isGoalOwner &&
-        PENDING_APPROVAL_STATUSES.includes(currentStatus));
+        (isEnterpriseGoalManager
+          ? PENDING_APPROVAL_STATUSES.includes(currentStatus)
+          : currentStatus === "Submitted"));
 
     if (!canEditAllFields) {
       await transaction.rollback();
@@ -2471,6 +2481,26 @@ const updateGoal = async (req, res) => {
         success: false,
         message: goalWeightageError,
         errors: { Weightage: goalWeightageError },
+      });
+    }
+
+    // An approver cannot change one goal's weightage here: the quarter's
+    // goals (and each goal's sub-goals) are rebalanced together through
+    // PUT /goals/weightages, so they always total 100%. The Edit Goal page
+    // saves weightages there first, then each goal's other fields here.
+    if (
+      isApprover &&
+      !isGoalOwner &&
+      toWeightageHundredths(finalWeightage) !==
+        toWeightageHundredths(existingGoal.Weightage)
+    ) {
+      const message =
+        "Weightage must be saved together with the quarter's other goals so they total 100%. Reload the Edit Goal page and try again.";
+      await transaction.rollback();
+      return res.status(400).json({
+        success: false,
+        message,
+        errors: { Weightage: message },
       });
     }
 
@@ -2704,6 +2734,221 @@ const updateGoal = async (req, res) => {
       success: false,
       message: "Internal server error while updating goal.",
       errors: error.message,
+    });
+  }
+};
+
+// PUT /goals/weightages
+// { UserID, Quarter, Goals: [{ GoalID, Weightage, SubGoals: [{ SubGoalID, Weightage }] }] }
+//
+// Edit Goal (approver): the weightages of an employee's pending goals in one
+// quarter, and of their sub-goals, saved together so the quarter's active
+// goals total exactly 100% and every goal's sub-goals total exactly its
+// weightage. Goals not sent keep their weightage; approved goals cannot be
+// sent. Same approvers as updateGoal: the CFO/Business Head, or the owner's
+// Reporting Manager / HOD; never the owner.
+const saveGoalWeightages = async (req, res) => {
+  const requesterId = req.user?.UserID || req.user?.userId;
+  const role = String(req.user?.Role || req.user?.role || "").toUpperCase();
+  const ownerId = Number(req.body?.UserID);
+  const quarter = String(req.body?.Quarter ?? "").trim();
+  const requestedGoals = req.body?.Goals;
+  if (!Number.isInteger(ownerId) || !quarter || !Array.isArray(requestedGoals)) {
+    return res.status(400).json({
+      success: false,
+      message: "Employee, quarter and goals are required.",
+    });
+  }
+
+  const transaction = new sql.Transaction(await poolPromise);
+  const reject = async (status, message) => {
+    await rollbackQuietly(transaction);
+    return res.status(status).json({ success: false, message });
+  };
+
+  try {
+    await transaction.begin();
+
+    const owner = (
+      await new sql.Request(transaction)
+        .input("OwnerUserID", sql.Int, ownerId)
+        .query(
+          "SELECT ReportingManagerID, HODID FROM dbo.Users WHERE UserID = @OwnerUserID",
+        )
+    ).recordset[0];
+    const isCfo = role === "CFO" || role === "BUSINESSHEAD";
+    let isAuthorized = isCfo;
+    if (!isAuthorized && (role === "MANAGER" || role === "HOD")) {
+      isAuthorized = Boolean(
+        owner &&
+          (Number(owner.ReportingManagerID) === Number(requesterId) ||
+            Number(owner.HODID) === Number(requesterId)),
+      );
+    }
+    if (!isAuthorized || Number(requesterId) === ownerId) {
+      return reject(
+        403,
+        "You are not authorized to change this employee's goal weightages.",
+      );
+    }
+
+    const quarterGoals = await lockUserQuarterGoals(transaction, ownerId, quarter);
+    const goalsById = new Map(
+      quarterGoals.map((goal) => [String(goal.GoalID), goal]),
+    );
+    const label = (goal) => `Goal #${goal.GoalNumber}`;
+
+    const newHundredthsById = new Map();
+    const requestedSubGoalsById = new Map();
+    for (const requested of requestedGoals) {
+      const goal = goalsById.get(String(requested?.GoalID));
+      if (!goal || goal.GoalStatus === "Draft") {
+        return reject(
+          400,
+          `A goal sent is not one of this employee's ${quarter} goals. Reload and try again.`,
+        );
+      }
+      if (newHundredthsById.has(String(goal.GoalID))) {
+        return reject(400, `${label(goal)} was sent more than once.`);
+      }
+      if (!PENDING_APPROVAL_STATUSES.includes(goal.GoalStatus)) {
+        return reject(
+          400,
+          `${label(goal)} is ${getGoalStatusLabel(goal.GoalStatus)}; its weightage cannot be changed.`,
+        );
+      }
+      // A Reporting Manager / HOD cannot change a goal they have already
+      // approved; it waits for the CFO/Business Head.
+      if (!isCfo && goal.GoalStatus !== "Submitted") {
+        return reject(
+          400,
+          `${label(goal)} is ${getGoalStatusLabel(goal.GoalStatus)}; its weightage cannot be changed.`,
+        );
+      }
+      // The CFO reaches a Submitted goal only when the employee has no
+      // RM/HOD; otherwise it waits for their approval first.
+      if (
+        isCfo &&
+        goal.GoalStatus === "Submitted" &&
+        hasFirstStageApprover(owner)
+      ) {
+        return reject(
+          400,
+          `${label(goal)} is awaiting the reporting manager's approval; its weightage cannot be changed yet.`,
+        );
+      }
+      const weightageError = getGoalWeightageError(requested.Weightage);
+      if (weightageError) return reject(400, `${label(goal)}: ${weightageError}`);
+      newHundredthsById.set(
+        String(goal.GoalID),
+        toWeightageHundredths(requested.Weightage),
+      );
+      requestedSubGoalsById.set(
+        String(goal.GoalID),
+        Array.isArray(requested.SubGoals) ? requested.SubGoals : [],
+      );
+    }
+
+    const totalHundredths = quarterGoals
+      .filter((goal) => !NON_ACTIVE_GOAL_STATUSES.includes(goal.GoalStatus))
+      .reduce(
+        (total, goal) =>
+          total +
+          (newHundredthsById.get(String(goal.GoalID)) ??
+            toWeightageHundredths(goal.Weightage)),
+        0,
+      );
+    if (totalHundredths !== FULL_ALLOCATION_HUNDREDTHS) {
+      return reject(
+        400,
+        `The ${quarter} goals would total ${formatWeightageHundredths(totalHundredths)}%; they must total exactly 100.00%.`,
+      );
+    }
+
+    // Sub-goals: a stored sub-goal keeps its weightage unless a new one is
+    // sent; together they must equal the goal's new weightage.
+    const subGoalUpdates = [];
+    for (const [goalId, newHundredths] of newHundredthsById) {
+      const goal = goalsById.get(goalId);
+      const stored = (
+        await new sql.Request(transaction)
+          .input("GoalID", sql.BigInt, goal.GoalID)
+          .query(
+            "SELECT SubGoalID, SubGoalTitle, Weightage FROM dbo.GoalSubGoals WHERE GoalID = @GoalID ORDER BY SubGoalNo",
+          )
+      ).recordset;
+      const requestedById = new Map(
+        requestedSubGoalsById
+          .get(goalId)
+          .map((subGoal) => [String(subGoal?.SubGoalID), subGoal?.Weightage]),
+      );
+      if (
+        [...requestedById.keys()].some(
+          (subGoalId) =>
+            !stored.some((item) => String(item.SubGoalID) === subGoalId),
+        )
+      ) {
+        return reject(
+          400,
+          `${label(goal)}: a sub-goal sent does not belong to it. Reload and try again.`,
+        );
+      }
+      const merged = stored.map((subGoal) => ({
+        ...subGoal,
+        Weightage: requestedById.has(String(subGoal.SubGoalID))
+          ? requestedById.get(String(subGoal.SubGoalID))
+          : subGoal.Weightage,
+      }));
+      const subGoalError = getSubGoalWeightageError(merged, newHundredths / 100);
+      if (subGoalError) return reject(400, `${label(goal)}: ${subGoalError}`);
+      merged.forEach((subGoal, index) => {
+        if (
+          toWeightageHundredths(subGoal.Weightage) !==
+          toWeightageHundredths(stored[index].Weightage)
+        ) {
+          subGoalUpdates.push(subGoal);
+        }
+      });
+    }
+
+    for (const [goalId, newHundredths] of newHundredthsById) {
+      const goal = goalsById.get(goalId);
+      if (newHundredths === toWeightageHundredths(goal.Weightage)) continue;
+      await new sql.Request(transaction)
+        .input("GoalID", sql.BigInt, goal.GoalID)
+        .input("Weightage", sql.Decimal(5, 2), newHundredths / 100)
+        .query(
+          "UPDATE dbo.Goals SET Weightage = @Weightage, ModifiedDate = GETDATE() WHERE GoalID = @GoalID",
+        );
+      await logGoalHistory(
+        transaction,
+        goal.GoalID,
+        "UPDATE",
+        JSON.stringify({ Weightage: Number(goal.Weightage) }),
+        JSON.stringify({ Weightage: newHundredths / 100 }),
+        "Updated: Weightage",
+        requesterId,
+      );
+    }
+    for (const subGoal of subGoalUpdates) {
+      await new sql.Request(transaction)
+        .input("SubGoalID", sql.BigInt, subGoal.SubGoalID)
+        .input("Weightage", sql.Decimal(5, 2), Number(subGoal.Weightage))
+        .query(
+          "UPDATE dbo.GoalSubGoals SET Weightage = @Weightage WHERE SubGoalID = @SubGoalID",
+        );
+    }
+
+    await transaction.commit();
+    return res
+      .status(200)
+      .json({ success: true, message: "Weightages updated." });
+  } catch (error) {
+    await rollbackQuietly(transaction);
+    console.error("Save Goal Weightages Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Server error while updating goal weightages.",
     });
   }
 };
@@ -4779,8 +5024,8 @@ const updateSubGoalStatus = async (req, res) => {
 
 // ---------------- Goal completion approval ----------------
 // Owner requests completion of an Approved goal; the owner's direct
-// approver (Reporting Manager, else HOD) approves or rejects it. CFO and
-// Business Head are not part of this flow.
+// approver (Reporting Manager, else HOD, else the CFO for users who have
+// neither and report directly to the CFO) approves or rejects it.
 
 const COMPLETION_REMARK_MAX_LENGTH = 500;
 
@@ -4790,7 +5035,7 @@ const getCompletionApproverId = async (transaction, ownerUserId) => {
     sql.Int,
     ownerUserId,
   ).query(`
-      SELECT COALESCE(ReportingManagerID, HODID) AS ApproverID
+      SELECT COALESCE(ReportingManagerID, HODID, BusinessHeadID) AS ApproverID
       FROM dbo.Users
       WHERE UserID = @OwnerUserID
     `);
@@ -4849,7 +5094,7 @@ const loadGoalForCompletionDecision = async (transaction, goalId, userId) => {
     return {
       status: 403,
       message:
-        "This goal's owner has no Reporting Manager or HOD to approve completion.",
+        "This goal's owner has no Reporting Manager, HOD or CFO to approve completion.",
     };
   }
   if (
@@ -4859,7 +5104,7 @@ const loadGoalForCompletionDecision = async (transaction, goalId, userId) => {
     return {
       status: 403,
       message:
-        "Only the goal owner's Reporting Manager (or HOD if none) can approve or reject completion.",
+        "Only the goal owner's Reporting Manager (or HOD, or CFO if neither) can approve or reject completion.",
     };
   }
 
@@ -4988,7 +5233,7 @@ const requestGoalCompletion = async (req, res) => {
       return res.status(400).json({
         success: false,
         message:
-          "You have no Reporting Manager or HOD assigned to approve goal completion.",
+          "You have no Reporting Manager, HOD or CFO assigned to approve goal completion.",
       });
     }
 
@@ -5054,7 +5299,7 @@ const completeLastSubGoalAndSubmit = async (req, res) => {
       return res.status(400).json({
         success: false,
         message:
-          "You have no Reporting Manager or HOD assigned to approve goal completion.",
+          "You have no Reporting Manager, HOD or CFO assigned to approve goal completion.",
       });
     }
 
@@ -5269,16 +5514,12 @@ const getPendingCompletionRequests = async (req, res) => {
       .query(`
         SELECT g.GoalID, g.GoalNumber, g.GoalTitle, g.Weightage, g.Quarter,
                g.CompletionRequestedDate,
-               (SELECT COUNT(*) FROM dbo.GoalSubGoals sg
-                 WHERE sg.GoalID = g.GoalID) AS SubGoalCount,
-               (SELECT COUNT(*) FROM dbo.GoalSubGoals sg
-                 WHERE sg.GoalID = g.GoalID AND sg.Status = 'Completed') AS CompletedSubGoalCount,
                u.UserID AS EmployeeID,
                LTRIM(RTRIM(CONCAT(u.FirstName, ' ', u.LastName))) AS EmployeeName
         FROM dbo.Goals g
         INNER JOIN dbo.Users u ON u.UserID = g.UserID
         WHERE g.GoalStatus = 'Completion Submitted'
-          AND COALESCE(u.ReportingManagerID, u.HODID) = @ApproverID
+          AND COALESCE(u.ReportingManagerID, u.HODID, u.BusinessHeadID) = @ApproverID
           AND g.UserID <> @ApproverID
         ORDER BY g.CompletionRequestedDate ASC
       `);
@@ -5509,6 +5750,7 @@ module.exports = {
   downloadGoalSheetTemplate,
   importGoalSheet,
   updateGoal,
+  saveGoalWeightages,
   deleteGoal,
   changeGoalStatus,
   submitGoalReview,
