@@ -15,15 +15,17 @@ const { IdeaMailEvent, IdeaDueReminderStages } = require("../constants/ideaConst
  * Tracker and Task Tracker: once 5 days before and once 2 days before
  * (IdeaDueReminderStages). Ideas with a closure request waiting get none.
  *
- * Runs once a day on a cron schedule, and once at server start so a missed
- * day is caught up. A stage is due while the days left are inside its
- * window: the 5-day reminder for 3-5 days left, the 2-day reminder for 1-2
- * days left.
+ * Runs once a day on a cron schedule, and once at server start. A stage is
+ * sent only on its exact day: the 5-day reminder when exactly 5 days are
+ * left, the 2-day reminder when exactly 2 days are left. There is no
+ * catch-up: an idea that reaches a stage's day on a day the job doesn't run
+ * gets no reminder for that stage.
  *
  * Each reminder also creates an in-app notification. That row is how a
- * reminder is sent only once (ideaModel.listIdeasDueForReminder skips an
- * idea that already has one of that type inside the current window). If an
- * extension moves the target date, the reminders are sent again for it.
+ * reminder is sent only once, e.g. the 9 AM run and a restart on the same
+ * day (ideaModel.listIdeasDueForReminder skips an idea that already has one
+ * of that type for the current target date). If an extension moves the
+ * target date, the reminders are sent again for it.
  *
  * Config (backend .env):
  *   IDEA_DUE_REMINDER_ENABLED  "false" turns the job off (default on)
@@ -76,13 +78,9 @@ const runIdeaDueReminders = async () => {
 
   try {
     const pool = await poolPromise;
-    const stages = [...IdeaDueReminderStages].sort((a, b) => b.daysBefore - a.daysBefore);
-
-    for (let i = 0; i < stages.length; i += 1) {
-      const stage = stages[i];
+    for (const stage of IdeaDueReminderStages) {
       const ideas = await ideaModel.listIdeasDueForReminder(pool, {
-        maxDaysLeft: stage.daysBefore,
-        minDaysLeft: stages[i + 1] ? stages[i + 1].daysBefore : 0,
+        daysLeft: stage.daysBefore,
         notificationType: stage.notificationType,
       });
 

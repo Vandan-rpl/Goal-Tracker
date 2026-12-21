@@ -16,16 +16,18 @@ const { goalAccessSql } = require("../utils/goalAccess");
  * Emails each goal owner before their goal's end date (Goals.Timeline):
  * once 5 days before and once 2 days before (GoalDueReminderStages).
  *
- * Runs once a day on a cron schedule, and once at server start so a missed
- * day is caught up. A stage is due while the days left are inside its
- * window, e.g. the 5-day reminder for 3-5 days left and the 2-day reminder
- * for 1-2 days left.
+ * Runs once a day on a cron schedule, and once at server start. A stage is
+ * sent only on its exact day: the 5-day reminder when exactly 5 days are
+ * left, the 2-day reminder when exactly 2 days are left. There is no
+ * catch-up: a goal that reaches a stage's day on a day the job doesn't run
+ * gets no reminder for that stage.
  *
  * Each reminder also creates an in-app notification. That row is how a
- * reminder is sent only once: a goal is skipped when it already has one of
- * that type created inside the current window. If the end date is later
- * moved, the old row falls outside the new window and the reminder is
- * sent again for the new date.
+ * reminder is sent only once (e.g. the 9 AM run and a restart on the same
+ * day): a goal is skipped when it already has one of that type created on
+ * or after the stage's day for the current end date. If the end date is
+ * later moved, the old row no longer counts and the reminder is sent again
+ * on the new date's stage day.
  *
  * Config (backend .env):
  *   GOAL_DUE_REMINDER_ENABLED  "false" turns the job off (default on)
@@ -52,14 +54,13 @@ const formatDate = (value) => {
 };
 
 /**
- * Goals that are due the reminder of `stage` today: days left in
- * (minDaysLeft, stage.daysBefore], still running, owner active, and no
+ * Goals that are due the reminder of `stage` today: exactly
+ * stage.daysBefore days left, still running, owner active, and no
  * reminder of this type yet for the current end date.
  */
-const getGoalsDueForStage = async (pool, stage, minDaysLeft) => {
+const getGoalsDueForStage = async (pool, stage) => {
   const request = pool.request()
-    .input("MaxDays", sql.Int, stage.daysBefore)
-    .input("MinDays", sql.Int, minDaysLeft)
+    .input("Days", sql.Int, stage.daysBefore)
     .input("NotificationType", sql.NVarChar(50), stage.notificationType);
 
   const statusParams = GOAL_STATUSES_WITHOUT_DUE_REMINDER.map((status, index) => {
@@ -75,8 +76,7 @@ const getGoalsDueForStage = async (pool, stage, minDaysLeft) => {
     WHERE u.IsActive = 1
       AND ${goalAccessSql("u")} -- Goal Tracker users only (grade 303 and above)
       AND g.GoalStatus NOT IN (${statusParams.join(", ")})
-      AND DATEDIFF(DAY, CAST(GETDATE() AS DATE), g.Timeline) > @MinDays
-      AND DATEDIFF(DAY, CAST(GETDATE() AS DATE), g.Timeline) <= @MaxDays
+      AND DATEDIFF(DAY, CAST(GETDATE() AS DATE), g.Timeline) = @Days
       AND NOT EXISTS (
         SELECT 1
         FROM dbo.Notifications n
@@ -84,7 +84,7 @@ const getGoalsDueForStage = async (pool, stage, minDaysLeft) => {
           AND n.ReferenceType = 'Goal'
           AND n.ReferenceId = g.GoalID
           AND n.NotificationType = @NotificationType
-          AND n.CreatedAt >= DATEADD(DAY, -@MaxDays, CAST(g.Timeline AS DATETIME2))
+          AND n.CreatedAt >= DATEADD(DAY, -@Days, CAST(g.Timeline AS DATETIME2))
       )
     ORDER BY g.Timeline, g.GoalID
   `);
@@ -136,12 +136,8 @@ const runGoalDueReminders = async () => {
 
   try {
     const pool = await poolPromise;
-    const stages = [...GoalDueReminderStages].sort((a, b) => b.daysBefore - a.daysBefore);
-
-    for (let i = 0; i < stages.length; i += 1) {
-      const stage = stages[i];
-      const minDaysLeft = stages[i + 1] ? stages[i + 1].daysBefore : 0;
-      const goals = await getGoalsDueForStage(pool, stage, minDaysLeft);
+    for (const stage of GoalDueReminderStages) {
+      const goals = await getGoalsDueForStage(pool, stage);
 
       // One at a time so a large batch doesn't flood the mail server.
       for (const goal of goals) {

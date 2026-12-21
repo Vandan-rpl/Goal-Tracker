@@ -1285,18 +1285,16 @@ const listReportIdeas = async (db) => {
 
 /**
  * Target date reminders (jobs/ideaDueReminderJob): ideas being implemented
- * (Active / In Implementation) whose TargetDate is in (minDaysLeft,
- * maxDaysLeft] days, submitter active, no closure request waiting (the
- * work is done), and no reminder of `notificationType` yet for the current
- * target date (dbo.Notifications row, ReferenceType 'Idea'). A target date
- * moved by an approved extension falls into a new window, so the reminders
- * are sent again for it.
+ * (Active / In Implementation) whose TargetDate is exactly `daysLeft` days
+ * away, submitter active, no closure request waiting (the work is done),
+ * and no reminder of `notificationType` yet for the current target date
+ * (dbo.Notifications row, ReferenceType 'Idea'). A target date moved by an
+ * approved extension gets the reminders again on its new stage days.
  */
-const listIdeasDueForReminder = async (db, { maxDaysLeft, minDaysLeft, notificationType }) => {
+const listIdeasDueForReminder = async (db, { daysLeft, notificationType }) => {
 
     const result = await db.request()
-        .input("MaxDays", sql.Int, maxDaysLeft)
-        .input("MinDays", sql.Int, minDaysLeft)
+        .input("Days", sql.Int, daysLeft)
         .input("NotificationType", sql.NVarChar(50), notificationType)
         .query(`
             SELECT
@@ -1314,8 +1312,7 @@ const listIdeasDueForReminder = async (db, { maxDaysLeft, minDaysLeft, notificat
               AND i.TargetDate IS NOT NULL
               AND u.IsActive = 1
               AND ISNULL(pendingRequest.PendingRequestType, N'') <> N'${IdeaRequestType.CLOSE}'
-              AND DATEDIFF(DAY, ${TODAY}, i.TargetDate) > @MinDays
-              AND DATEDIFF(DAY, ${TODAY}, i.TargetDate) <= @MaxDays
+              AND DATEDIFF(DAY, ${TODAY}, i.TargetDate) = @Days
               AND NOT EXISTS (
                   SELECT 1
                   FROM dbo.Notifications n
@@ -1323,7 +1320,7 @@ const listIdeasDueForReminder = async (db, { maxDaysLeft, minDaysLeft, notificat
                     AND n.ReferenceType = 'Idea'
                     AND n.ReferenceId = i.IdeaID
                     AND n.NotificationType = @NotificationType
-                    AND n.CreatedAt >= DATEADD(DAY, -@MaxDays, CAST(i.TargetDate AS DATETIME2))
+                    AND n.CreatedAt >= DATEADD(DAY, -@Days, CAST(i.TargetDate AS DATETIME2))
               )
             ORDER BY i.TargetDate, i.IdeaID;
         `);
