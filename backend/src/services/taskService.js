@@ -660,6 +660,25 @@ const getMyProjects = async (user) => {
 };
 
 /**
+ * CFO's My Tasks, Team Members column: the project's active members with an
+ * active account, the CFO left out. CFO (Business Head) only, and only for a
+ * project the CFO could pick in the Project column (an active member).
+ */
+const getProjectTeamMembers = async (projectIdParam, user) => {
+    assertBusinessHead(user, "Only the CFO can add team members to a task.");
+    const projectId = parseId(projectIdParam, "project id");
+    const userId = Number(user.userId);
+    const pool = await poolPromise;
+    if (!(await projectModel.isActiveMember(pool, projectId, userId))) {
+        throw forbidden("You are not a member of this project.");
+    }
+    const members = await projectModel.listMembers(pool, projectId);
+    return members
+        .filter((m) => m.UserIsActive && m.UserID !== userId)
+        .map(({ UserID, FullName, EmployeeCode, Designation, DepartmentName }) => ({ UserID, FullName, EmployeeCode, Designation, DepartmentName }));
+};
+
+/**
  * Assign Task's Project column: active projects the employee is an active
  * member of (same list for the Business Head and a Reporting
  * Manager; a Reporting Manager may only ask about their direct reports).
@@ -806,14 +825,47 @@ const createTask = async (body = {}, user, { projectId = null } = {}) => {
 };
 
 /**
+ * The CFO's Team Members of one My Tasks row (row.teamMemberIds): distinct
+ * positive UserIDs, [] when none. Only the CFO may send any, and only with
+ * a project; the CFO cannot pick themselves. Pushes to `errors`.
+ */
+const checkTeamMemberIds = (row, { businessHead, userId, projectId }, errors) => {
+    const raw = row.teamMemberIds;
+    if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return [];
+
+    if (!businessHead) {
+        errors.push("Only the CFO can add team members to a task.");
+        return [];
+    }
+    if (!Array.isArray(raw)) {
+        errors.push("Team Members must be a list.");
+        return [];
+    }
+
+    const ids = raw.map(Number);
+    if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+        errors.push("Invalid team member.");
+        return [];
+    }
+    if (!projectId) errors.push("Select a project before picking team members.");
+    if (ids.includes(userId)) errors.push("You cannot pick yourself as a team member.");
+
+    return [...new Set(ids)];
+};
+
+/**
  * Add several self-added tasks at once (My Tasks' single Submit). body.tasks
  * = [{ projectId?, taskName, priority, dueDate, status, userRemarks }]. Same
  * checks as Add Task (and, with a projectId, as adding a task on the
  * project page); all rows are saved in one transaction, none if any row is
  * invalid. Row numbers in errors count the rows sent.
+ * CFO only: a row may also carry teamMemberIds (members of its project);
+ * each gets a separate copy of the task, assigned by the CFO, and the
+ * "New team task assigned" email (TEAM_ASSIGNED) after commit.
  */
 const createTasks = async (body = {}, user) => {
     const userId = Number(user.userId);
+    const businessHead = isBusinessHead(user);
     const rows = Array.isArray(body.tasks) ? body.tasks : [];
     const errors = [];
 
@@ -831,13 +883,15 @@ const createTasks = async (body = {}, user) => {
         }
 
         const input = checkOwnTaskInput(safeRow, rowErrors);
+        // CFO only: a separate copy of the task for each team member.
+        const teamMemberIds = checkTeamMemberIds(safeRow, { businessHead, userId, projectId }, rowErrors);
         rowErrors.forEach((message) => errors.push(`Row ${index + 1}: ${message}`));
-        return { projectId, input };
+        return { projectId, input, teamMemberIds };
     });
 
     if (errors.length > 0) throw validationError(errors);
 
-    const createdIds = await withTransaction(async (transaction) => {
+    const { createdIds, copies } = await withTransaction(async (transaction) => {
         const checkedProjects = new Set();
         for (const [index, { projectId }] of inputs.entries()) {
             if (!projectId || checkedProjects.has(projectId)) continue;
@@ -850,14 +904,75 @@ const createTasks = async (body = {}, user) => {
             checkedProjects.add(projectId);
         }
 
-        const out = [];
-        for (const { projectId, input } of inputs) {
-            out.push(await insertOwnTask(transaction, { userId, input, projectId }));
+        // Team members: active users and active members of the row's project
+        // (the same checks as assigning a project task on Assign Task).
+        const names = new Map();
+        for (const [index, { projectId, teamMemberIds }] of inputs.entries()) {
+            for (const memberId of teamMemberIds) {
+                const member = await taskModel.getActiveUser(transaction, memberId);
+                if (!member) {
+                    throw validationError([`Row ${index + 1}: Every team member must be an active user.`]);
+                }
+                if (!(await projectModel.isActiveMember(transaction, projectId, memberId))) {
+                    throw validationError([`Row ${index + 1}: ${member.FullName} is not a member of the selected project.`]);
+                }
+                names.set(memberId, member.FullName);
+            }
         }
-        return out;
+
+        const out = [];
+        const copyRows = [];
+        for (const { projectId, input, teamMemberIds } of inputs) {
+            // The CFO's own task, saved as before.
+            out.push(await insertOwnTask(transaction, { userId, input, projectId }));
+
+            // One copy per team member: a normal CFO-assigned project task
+            // (like an Assign Task row with a project). It starts Not
+            // Started with the default CFO's Remarks; the CFO's own User's
+            // Remarks are not copied.
+            for (const memberId of teamMemberIds) {
+                const copyInput = {
+                    taskName: input.taskName,
+                    priority: input.priority,
+                    dueDate: input.dueDate,
+                    status: TaskStatus.NOT_STARTED,
+                    cfoRemarks: DEFAULT_CFO_ASSIGN_REMARKS,
+                    managerRemarks: null,
+                };
+                const taskId = await insertAssignedTask(transaction, {
+                    employeeId: memberId,
+                    input: copyInput,
+                    businessHeadId: userId,
+                    project: { projectId, responsiblePersonId: memberId, assignmentGroupId: null },
+                });
+                copyRows.push({ taskId, userId: memberId, name: names.get(memberId) });
+            }
+        }
+        return { createdIds: out, copies: copyRows };
     });
 
-    return { createdCount: createdIds.length, taskIds: createdIds };
+    if (copies.length === 0) {
+        return { createdCount: createdIds.length, taskIds: createdIds };
+    }
+
+    // Committed. One "New team task assigned" email per copy; the DB change
+    // stands whatever the emails do.
+    const failed = [];
+    for (const copy of copies) {
+        const mail = await sendTaskMail(TaskMailEvent.TEAM_ASSIGNED, copy.taskId);
+        if (!mail.sent) failed.push(`${copy.name} (${mail.reason})`);
+    }
+    new Set(copies.map((copy) => copy.userId)).forEach((memberId) => emitUnseenCount(memberId));
+
+    return {
+        createdCount: createdIds.length,
+        taskIds: createdIds,
+        assignedCount: copies.length,
+        mailSent: failed.length === 0,
+        mailWarning: failed.length === 0
+            ? null
+            : `The tasks were saved, but ${failed.length} of ${copies.length} emails could not be sent: ${failed.join(", ")}.`,
+    };
 };
 
 // { sent } from sendTaskMail -> what the Business Head sees.
@@ -1539,6 +1654,7 @@ module.exports = {
     getAssignableEmployees,
     getEmployeeProjects,
     getMyProjects,
+    getProjectTeamMembers,
     getTaskById,
     markTasksSeen,
     createTask,

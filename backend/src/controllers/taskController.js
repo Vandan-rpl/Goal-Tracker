@@ -157,6 +157,15 @@ exports.getMyProjects = handle(
 );
 
 /**
+ * CFO's My Tasks, Team Members column: the project's active members
+ * GET /api/v1/tasks/my-projects/:projectId/team-members
+ */
+exports.getProjectTeamMembers = handle(
+    "Get Project Team Members", "Failed to fetch team members.", 200, "Team members fetched successfully.",
+    (req) => taskService.getProjectTeamMembers(req.params.projectId, req.user)
+);
+
+/**
  * Projects an employee is a member of (Assign Task's Project column)
  * GET /api/v1/tasks/employees/:userId/projects
  */
@@ -254,7 +263,7 @@ exports.deleteTask = handle(
  */
 exports.createTasks = handle(
     "Create Tasks", "Failed to add tasks.", 201,
-    (result) => `${result.createdCount} task(s) added successfully.`,
+    (result) => withMailWarning(`${result.createdCount} task(s) added successfully.`)(result),
     (req) => taskService.createTasks(req.body, req.user)
 );
 

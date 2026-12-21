@@ -78,6 +78,25 @@ const TASK_MAIL_EVENTS = Object.freeze({
             // Remarks are left out of the assigned mail; the remark mail still carries them.
         ],
     },
+    // CFO's My Tasks with Team Members: each member gets their own copy of
+    // the CFO's task. No Responsible Person row (the task is shared by
+    // several members) and the other members are not named.
+    [TaskMailEvent.TEAM_ASSIGNED]: {
+        subject: (task) => `New team task assigned to you by ${actorLabel(task.AssignedByRole, task.AssignedByName)}${projectSuffix(task)}`,
+        // "the CFO" mid-sentence (actorSentence starts with a capital "The").
+        message: (task) => {
+            const by = isCfoRole(task.AssignedByRole) ? "the CFO" : actorLabel(task.AssignedByRole, task.AssignedByName);
+            return task.ProjectName
+                ? `You have been added as a team member to a new task by ${by} in the project "${task.ProjectName}".`
+                : `You have been added as a team member to a new task by ${by}.`;
+        },
+        details: (task) => [
+            ["Project", task.ProjectName],
+            ["Task Name", task.TaskName],
+            ["Priority", task.Priority],
+            ["Due Date", formatDate(task.DueDate)],
+        ],
+    },
     [TaskMailEvent.CFO_REMARK]: {
         subject: (task) => `${actorLabel(task.CFORemarksByRole, task.CFORemarksByName)} added a remark on your task${projectSuffix(task)}`,
         message: (task) => `${actorSentence(task.CFORemarksByRole, task.CFORemarksByName)} has added a remark on your task.`,

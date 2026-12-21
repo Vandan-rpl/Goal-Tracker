@@ -103,6 +103,12 @@ router.get("/employees", verifyTaskUser, taskController.getAssignableEmployees);
 router.get("/my-projects", verifyTaskUser, taskController.getMyProjects);
 
 /**
+ * Active members of one of the CFO's projects (CFO's My Tasks, Team Members)
+ * GET /api/v1/tasks/my-projects/:projectId/team-members
+ */
+router.get("/my-projects/:projectId/team-members", verifyTaskUser, taskController.getProjectTeamMembers);
+
+/**
  * Projects an employee is an active member of (Business Head, Assign Task)
  * GET /api/v1/tasks/employees/:userId/projects
  */
@@ -138,7 +144,8 @@ router.post("/sheet/import", verifyTaskUser, goalImportUpload, taskController.im
 
 /**
  * Add Several Tasks, self-added (My Tasks' single Submit; all or none)
- * POST /api/v1/tasks/bulk   body: { tasks: [{ projectId?, taskName, priority, dueDate, status, userRemarks }] }
+ * POST /api/v1/tasks/bulk   body: { tasks: [{ projectId?, taskName, priority, dueDate, status, userRemarks, teamMemberIds? }] }
+ *   teamMemberIds: CFO only, members of the row's project; each gets a copy assigned by the CFO
  */
 router.post("/bulk", verifyTaskUser, taskController.createTasks);
 

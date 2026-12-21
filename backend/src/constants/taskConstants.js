@@ -35,6 +35,8 @@ const TaskAction = Object.freeze({
 // Task email events (subjects and bodies in services/taskMailService.js).
 const TaskMailEvent = Object.freeze({
   ASSIGNED: "assigned",
+  // CFO's My Tasks: a copy of the CFO's task for each picked team member.
+  TEAM_ASSIGNED: "teamAssigned",
   CFO_REMARK: "cfoRemark",
   MANAGER_REMARK: "managerRemark",
   DUE_REMINDER: "dueReminder",

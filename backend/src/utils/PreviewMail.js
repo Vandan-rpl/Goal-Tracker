@@ -136,6 +136,16 @@ const TASK_MAILS = [
         ],
     },
     {
+        event: TaskMailEvent.TEAM_ASSIGNED,
+        title: "Team task assigned",
+        when: "The CFO adds a task in their own My Tasks with a project and picks Team Members; each member gets their own copy of the task.",
+        to: "Each team member picked (one email per member per task)",
+        status: STATUS.ACTIVE,
+        variants: [
+            ["By the CFO – project task", { ...baseTask, ProjectName: "Cobalt Plant Expansion", Status: "Not Started" }],
+        ],
+    },
+    {
         event: TaskMailEvent.CFO_REMARK,
         title: "CFO's Remark added on a task",
         when: "CFO adds or changes the CFO's Remark on any task.",

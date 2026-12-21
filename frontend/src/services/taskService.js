@@ -88,6 +88,13 @@ export const getMyProjects = async () => {
     return response.data.data;
 };
 
+// CFO's My Tasks, Team Members column: active members of one of the CFO's
+// projects (the CFO left out)
+export const getProjectTeamMembers = async (projectId) => {
+    const response = await api.get(`/tasks/my-projects/${projectId}/team-members`);
+    return response.data.data;
+};
+
 // Business Head, Assign Task: active projects the employee is a member of
 export const getEmployeeProjects = async (userId) => {
     const response = await api.get(`/tasks/employees/${userId}/projects`);

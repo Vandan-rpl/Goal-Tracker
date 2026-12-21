@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useState } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import ConfirmDialog from "../ConfirmDialog/ConfirmDialog";
 import { useAuth } from "../../context/AuthContext";
@@ -11,6 +11,7 @@ import {
   createTasks,
   deleteProjectGroup,
   deleteTask,
+  getProjectTeamMembers,
   getTaskApiError,
   submitCFORemarks,
   updateProjectGroup,
@@ -29,6 +30,7 @@ import {
 } from "../../utils/taskStatus";
 import { worksheetControlClass, worksheetLineAddClass } from "../../utils/goalWorksheet";
 import DateInput from "../DateInput/DateInput";
+import JointUserSelect from "../GoalWorksheet/JointUserSelect";
 import { formatDisplayDate } from "../../utils/dateTime";
 
 const EMPTY_DRAFT = {
@@ -41,6 +43,9 @@ const EMPTY_DRAFT = {
   responsiblePersonId: "",
   assignTo: "",
   projectId: "",
+  // CFO's My Tasks only: UserIDs (strings) of the project members who each
+  // get a copy of the new task.
+  teamMemberIds: [],
 };
 
 const draftFromTask = (task) => ({
@@ -53,6 +58,7 @@ const draftFromTask = (task) => ({
   responsiblePersonId: task.ResponsiblePersonID ? String(task.ResponsiblePersonID) : "",
   assignTo: "",
   projectId: "",
+  teamMemberIds: [],
 });
 
 const BASE_COLUMNS = ["Sr.No.", "Task Name", "Priority", "Created Date", "Due Date", "Status"];
@@ -165,6 +171,11 @@ const toSheetItems = (tasks, collapseGroups) => {
  *                   are numbered on from the last task, can be removed, and
  *                   their problems are highlighted per cell. With it, the
  *                   ref offers addImportedRows(rows) for the Excel upload.
+ *   teamMembers     with ownProjects (the CFO's My Tasks): adds a Team
+ *                   Members column after Project. A new row picks any of its
+ *                   project's members (disabled without a project, cleared
+ *                   when the project changes); on Submit each gets a copy of
+ *                   the task assigned by the CFO, with the usual email.
  */
 const TaskSheet = forwardRef(function TaskSheet({
   groups,
@@ -177,6 +188,7 @@ const TaskSheet = forwardRef(function TaskSheet({
   onSaved,
   ownProjects = undefined,
   bulkSubmit = false,
+  teamMembers = false,
 }, ref) {
   const isAssignMode = mode === "assign";
   const isBulk = bulkSubmit && !isAssignMode && !project;
@@ -188,8 +200,9 @@ const TaskSheet = forwardRef(function TaskSheet({
 
   const showResponsible = Boolean(project);
   const showProjectColumn = ownProjects !== undefined && !project && !isAssignMode;
+  const showTeamMembers = showProjectColumn && isBulk && Boolean(teamMembers);
   const baseColumns = showProjectColumn
-    ? [BASE_COLUMNS[0], "Project", ...BASE_COLUMNS.slice(1)]
+    ? [BASE_COLUMNS[0], "Project", ...(showTeamMembers ? ["Team Members"] : []), ...BASE_COLUMNS.slice(1)]
     : BASE_COLUMNS;
   const columns = [...baseColumns, ...(project ? projectColumns(showResponsible) : []), ...endColumns(Boolean(project), showCfoRemarks)];
   // employeeId -> [rowKey] of the blank rows; unset = the default blankRows.
@@ -206,6 +219,27 @@ const TaskSheet = forwardRef(function TaskSheet({
   const activeMembers = (project?.members || []).filter((m) => m.UserIsActive !== false && m.UserIsActive !== 0);
 
   const draftOf = (key, task) => drafts[key] || (task ? draftFromTask(task) : EMPTY_DRAFT);
+
+  // Team Members column: ProjectID -> members (null while loading), loaded
+  // once per project picked in a new row.
+  const [projectMembers, setProjectMembers] = useState({});
+  const requestedProjects = useRef(new Set());
+  useEffect(() => {
+    if (!showTeamMembers) return;
+    Object.values(drafts).forEach(({ projectId }) => {
+      if (!projectId || requestedProjects.current.has(projectId)) return;
+      requestedProjects.current.add(projectId);
+      setProjectMembers((current) => ({ ...current, [projectId]: null }));
+      getProjectTeamMembers(projectId)
+        .then((list) => setProjectMembers((current) => ({ ...current, [projectId]: list || [] })))
+        .catch((err) => {
+          // Let the next pick of this project try again.
+          requestedProjects.current.delete(projectId);
+          setProjectMembers((current) => ({ ...current, [projectId]: [] }));
+          toast.error(apiErrorText(err, "Failed to load the project's team members."));
+        });
+    });
+  }, [drafts, showTeamMembers]);
 
   const isDirty = (key, task) => {
     const draft = drafts[key];
@@ -414,10 +448,19 @@ const TaskSheet = forwardRef(function TaskSheet({
             dueDate: draft.dueDate,
             status: draft.status,
             userRemarks: draft.userRemarks.trim(),
+            ...(showTeamMembers && draft.teamMemberIds.length
+              ? { teamMemberIds: draft.teamMemberIds.map(Number) }
+              : {}),
           };
         }),
       );
-      toast.success(`${result.createdCount} task(s) added.`);
+      if (result?.mailWarning) {
+        toast.warning(`${result.createdCount} task(s) added. ${result.mailWarning}`);
+      } else if (result?.assignedCount) {
+        toast.success(`${result.createdCount} task(s) added; ${result.assignedCount} copy(ies) assigned and emailed to team members.`);
+      } else {
+        toast.success(`${result.createdCount} task(s) added.`);
+      }
 
       setDrafts((current) => {
         const next = { ...current };
@@ -775,7 +818,8 @@ const TaskSheet = forwardRef(function TaskSheet({
                 <>
                 <select
                   value={draft.projectId}
-                  onChange={(e) => updateCells(key, task, { projectId: e.target.value, excelProject: "" })}
+                  // A new project clears the team members picked for the old one.
+                  onChange={(e) => updateCells(key, task, { projectId: e.target.value, excelProject: "", teamMemberIds: [] })}
                   disabled={saving || !ownProjects?.length}
                   aria-label="Project"
                   className={`${cellInputClass} cursor-pointer disabled:cursor-not-allowed ${draft.projectId ? "" : "text-slate-400"}`}
@@ -802,6 +846,29 @@ const TaskSheet = forwardRef(function TaskSheet({
               ) : (
                 <div className={`${readOnlyClass} ${task.ProjectName ? "" : "text-slate-400"}`}>
                   {task.ProjectName || "—"}
+                </div>
+              )}
+            </td>
+          )}
+
+          {showTeamMembers && (
+            <td className={`${cellClass} min-w-[220px] max-w-[320px]`}>
+              {isNewRow && draft.projectId ? (
+                <JointUserSelect
+                  ariaLabel="Team Members"
+                  users={(projectMembers[draft.projectId] || []).map((m) => ({
+                    UserID: m.UserID,
+                    FirstName: m.FullName,
+                    Designation: m.Designation,
+                  }))}
+                  selectedIds={draft.teamMemberIds}
+                  loading={projectMembers[draft.projectId] === null}
+                  placeholder="Select team members (optional)"
+                  onChange={(ids) => updateCell(key, task, "teamMemberIds", ids)}
+                />
+              ) : (
+                <div className={`${readOnlyClass} text-slate-400`}>
+                  {isNewRow && !draft.projectId ? "Select a project first" : "—"}
                 </div>
               )}
             </td>

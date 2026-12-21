@@ -8,6 +8,7 @@ import TaskWorkbookFrame, {
 } from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
 import { getMyProjects, getMyTasks, getTaskApiError, markTasksSeen } from "../../services/taskService";
 import { taskUnseenCountReceived } from "../../redux/slices/taskSlice";
+import useTasksAccess from "../../hooks/useTasksAccess";
 import {
   TASK_PRIORITIES,
   TASK_SOURCES,
@@ -38,6 +39,8 @@ const ME = { UserID: "me", FullName: "Me" };
  */
 const MyTasks = () => {
   const dispatch = useDispatch();
+  // The CFO's sheet adds a Team Members column next to Project.
+  const { isBusinessHead } = useTasksAccess();
 
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -282,6 +285,7 @@ const MyTasks = () => {
           newTaskIds={newTaskIds}
           onSaved={reload}
           ownProjects={myProjects}
+          teamMembers={isBusinessHead}
         />
       )}
     </TaskWorkbookFrame>
