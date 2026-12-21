@@ -151,13 +151,16 @@ const taskPermissions = (task, user) => {
     // Date of an overdue task). The owner still updates Status and User's
     // Remarks; the assigner adds remarks and can delete it.
     const canEditDetails = false;
+    // Completed is final: once a task is submitted as Completed its Status
+    // cannot be changed back (2026-12-19, user's call).
+    const isCompleted = task.Status === TaskStatus.COMPLETED;
 
     return {
         // The assigner keeps access even if the employee later moves to
         // another Reporting Manager.
         canView: isOwner || canViewAll(user) || isManager || isProjectOwner || isAssigner,
         canEditDetails: canEditDetails && !isGroupCopy,
-        canEditStatus: isOwner,
+        canEditStatus: isOwner && !isCompleted,
         canEditUserRemarks: isOwner,
         canDelete: canChangeTask,
         // CFO's Remarks: the CFO, on any task.
@@ -1145,7 +1148,9 @@ const updateTask = async (taskIdParam, body = {}, user) => {
             detailColumns.push("ResponsiblePersonID");
         }
         if (changed.includes("Status") && !permissions.canEditStatus) {
-            throw forbidden("Only the task's owner can change its Status.");
+            throw forbidden(current.Status === TaskStatus.COMPLETED
+                ? "A Completed task's Status cannot be changed."
+                : "Only the task's owner can change its Status.");
         }
         if (changed.includes("UserRemarks") && !permissions.canEditUserRemarks) {
             throw forbidden("Only the task's owner can change User's Remarks.");
