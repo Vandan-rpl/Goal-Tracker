@@ -813,7 +813,7 @@ const TaskSheet = forwardRef(function TaskSheet({
           </td>
 
           {showProjectColumn && (
-            <td className={`${cellClass} min-w-[170px] ${cellError("project")}`}>
+            <td className={`${cellClass} min-w-42.5 ${cellError("project")}`}>
               {isNewRow ? (
                 <>
                 <select
@@ -852,7 +852,7 @@ const TaskSheet = forwardRef(function TaskSheet({
           )}
 
           {showTeamMembers && (
-            <td className={`${cellClass} min-w-[220px] max-w-[320px]`}>
+            <td className={`${cellClass} min-w-55 max-w-[320px]`}>
               {isNewRow && draft.projectId ? (
                 <JointUserSelect
                   ariaLabel="Team Members"
@@ -874,7 +874,7 @@ const TaskSheet = forwardRef(function TaskSheet({
             </td>
           )}
 
-          <td className={`${cellClass} min-w-[240px]`}>
+          <td className={`${cellClass} min-w-60`}>
             {task && (isNew || assignerInName || projectTag) && (
               <div className="flex flex-wrap gap-1 px-2 pt-1.5">
                 {isNew && (
@@ -915,7 +915,7 @@ const TaskSheet = forwardRef(function TaskSheet({
             )}
           </td>
 
-          <td className={`${cellClass} w-32 min-w-[110px] ${cellError("priority")}`}>
+          <td className={`${cellClass} w-32 min-w-27.5 ${cellError("priority")}`}>
             {editable.details ? (
               <select
                 value={draft.priority}
@@ -932,13 +932,13 @@ const TaskSheet = forwardRef(function TaskSheet({
             )}
           </td>
 
-          <td className={`${cellClass} w-32 min-w-[110px]`}>
+          <td className={`${cellClass} w-32 min-w-27.5`}>
             <div className={`${readOnlyClass} text-center ${isNewRow ? "text-slate-400" : ""}`}>
               {formatDisplayDate(isNewRow ? today : task.CreatedDate)}
             </div>
           </td>
 
-          <td className={`${cellClass} w-40 min-w-[150px] ${cellError("dueDate")}`}>
+          <td className={`${cellClass} w-40 min-w-37.5 ${cellError("dueDate")}`}>
             {editable.details ? (
               <DateInput
                 value={draft.dueDate}
@@ -954,7 +954,7 @@ const TaskSheet = forwardRef(function TaskSheet({
             )}
           </td>
 
-          <td className={`${cellClass} min-w-[210px] ${cellError("status")}`}>
+          <td className={`${cellClass} min-w-52.5 ${cellError("status")}`}>
             <div className="flex items-center gap-1.5">
               {editable.status ? (
                 <select
@@ -985,11 +985,11 @@ const TaskSheet = forwardRef(function TaskSheet({
 
           {project && (
             <>
-              <td className={`${cellClass} min-w-[170px]`}>
+              <td className={`${cellClass} min-w-42.5`}>
                 {renderAssignedToCell({ key, task, draft, editable: editable.assignTo, saving })}
               </td>
               {showResponsible && (
-                <td className={`${cellClass} min-w-[170px]`}>
+                <td className={`${cellClass} min-w-42.5`}>
                   {renderResponsibleCell({ key, task, draft, editable: editable.responsible, saving })}
                 </td>
               )}
@@ -997,7 +997,7 @@ const TaskSheet = forwardRef(function TaskSheet({
           )}
 
           {showCfoRemarks && (
-          <td className={`${cellClass} min-w-[220px]`}>
+          <td className={`${cellClass} min-w-55`}>
             {editable.cfoRemarks ? (
               <textarea
                 rows={1}
@@ -1009,18 +1009,18 @@ const TaskSheet = forwardRef(function TaskSheet({
                 className={`${cellInputClass} resize-y`}
               />
             ) : (
-              <div className={`${readOnlyClass} whitespace-pre-wrap break-words`}>{task?.CFORemarks || ""}</div>
+              <div className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}>{task?.CFORemarks || ""}</div>
             )}
           </td>
           )}
 
           {showCfoRemarks && (
-          <td className={`${cellClass} min-w-[220px]`}>
-            <div className={`${readOnlyClass} whitespace-pre-wrap break-words`}>{task?.ManagerRemarks || ""}</div>
+          <td className={`${cellClass} min-w-55`}>
+            <div className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}>{task?.ManagerRemarks || ""}</div>
           </td>
           )}
 
-          <td className={`${cellClass} min-w-[220px] ${cellError("userRemarks")}`}>
+          <td className={`${cellClass} min-w-55 ${cellError("userRemarks")}`}>
             {editable.userRemarks ? (
               <textarea
                 rows={1}
@@ -1032,7 +1032,7 @@ const TaskSheet = forwardRef(function TaskSheet({
                 className={`${cellInputClass} resize-y`}
               />
             ) : (
-              <div className={`${readOnlyClass} whitespace-pre-wrap break-words`}>{task?.UserRemarks || ""}</div>
+              <div className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}>{task?.UserRemarks || ""}</div>
             )}
           </td>
 
@@ -1106,7 +1106,7 @@ const TaskSheet = forwardRef(function TaskSheet({
         <tr className={hasNew ? "bg-blue-50" : "bg-white"}>
           <td className={`${cellClass} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>{serial}</td>
 
-          <td className={`${cellClass} min-w-[240px]`}>
+          <td className={`${cellClass} min-w-60`}>
             <div className="flex flex-wrap gap-1 px-2 pt-1.5">
               <span className={`${tagClass} border-indigo-200 bg-indigo-50 text-indigo-800`}>All members</span>
               <span className={`${tagClass} border-blue-200 bg-blue-50 text-[#2c3e82]`}>Assigned by {getAssignerLabel(first)}</span>
@@ -1127,7 +1127,7 @@ const TaskSheet = forwardRef(function TaskSheet({
             )}
           </td>
 
-          <td className={`${cellClass} w-32 min-w-[110px]`}>
+          <td className={`${cellClass} w-32 min-w-27.5`}>
             {canManage ? (
               <select
                 value={draft.priority}
@@ -1143,11 +1143,11 @@ const TaskSheet = forwardRef(function TaskSheet({
             )}
           </td>
 
-          <td className={`${cellClass} w-32 min-w-[110px]`}>
+          <td className={`${cellClass} w-32 min-w-27.5`}>
             <div className={`${readOnlyClass} text-center`}>{formatDisplayDate(first.CreatedDate)}</div>
           </td>
 
-          <td className={`${cellClass} w-40 min-w-[150px]`}>
+          <td className={`${cellClass} w-40 min-w-37.5`}>
             {canManage ? (
               <DateInput
                 value={draft.dueDate}
@@ -1163,7 +1163,7 @@ const TaskSheet = forwardRef(function TaskSheet({
             )}
           </td>
 
-          <td className={`${cellClass} min-w-[210px]`}>
+          <td className={`${cellClass} min-w-52.5`}>
             <div className="px-2.5 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className={`font-semibold ${done === total ? "text-green-800" : "text-[#2c3e82]"}`}>
@@ -1184,7 +1184,7 @@ const TaskSheet = forwardRef(function TaskSheet({
             </div>
           </td>
 
-          <td className={`${cellClass} min-w-[170px]`}>
+          <td className={`${cellClass} min-w-42.5`}>
             <button
               type="button"
               onClick={() => toggleGroup(group.groupId)}
@@ -1198,20 +1198,20 @@ const TaskSheet = forwardRef(function TaskSheet({
 
           {/* No Responsible Person on All-members tasks for now. */}
           {showResponsible && (
-            <td className={`${cellClass} min-w-[170px]`}>
+            <td className={`${cellClass} min-w-42.5`}>
               <div className={`${readOnlyClass} text-slate-400`}>—</div>
             </td>
           )}
 
-          <td className={`${cellClass} min-w-[220px]`}>
+          <td className={`${cellClass} min-w-55`}>
             <div className={`${readOnlyClass} text-slate-400`}>Per member — expand to view or add</div>
           </td>
 
-          <td className={`${cellClass} min-w-[220px]`}>
+          <td className={`${cellClass} min-w-55`}>
             <div className={`${readOnlyClass} text-slate-400`}>Per member</div>
           </td>
 
-          <td className={`${cellClass} min-w-[220px]`}>
+          <td className={`${cellClass} min-w-55`}>
             <div className={`${readOnlyClass} text-slate-400`}>Per member</div>
           </td>
 
