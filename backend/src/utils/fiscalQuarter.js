@@ -104,6 +104,16 @@ function getManagerHodApprovalWindow(date = new Date()) {
     };
   }
 
+  // One-day reopening: Manager/HOD approval open again on 22 Dec 2026 only.
+  const hodOneDayReopen = new Date(2026, 11, 22);
+  if (today.getTime() === hodOneDayReopen.getTime()) {
+    return {
+      startDate: hodOneDayReopen,
+      endDate: hodOneDayReopen,
+      isOpen: true,
+    };
+  }
+
   // One-time extension (this quarter only): the Dec 2026 Manager/HOD
   // approval window closes on the revised date, 20 Dec, instead of 15 Dec.
   // Applies to every December 2026 date so the reminder job sees the revised

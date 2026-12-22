@@ -99,6 +99,17 @@ export const getManagerHodApprovalWindow = (date = new Date()) => {
     };
   }
 
+  // One-day reopening (same as the backend): Manager/HOD approval open again
+  // on 22 Dec 2026 only.
+  const hodOneDayReopen = new Date(2026, 11, 22);
+  if (today.getTime() === hodOneDayReopen.getTime()) {
+    return {
+      startDate: hodOneDayReopen,
+      endDate: hodOneDayReopen,
+      isOpen: true,
+    };
+  }
+
   // One-time extension (same as the backend): Dec 2026 Manager/HOD approval
   // closes on the revised date, 20 Dec, instead of 15 Dec (this quarter only).
   const hodExtensionStart = new Date(2026, 11, 1);
