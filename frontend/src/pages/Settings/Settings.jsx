@@ -14,6 +14,7 @@ import api from "../../services/api";
 import useAuth from "../../hooks/useAuth";
 import IdeaFinalApproverSettings from "../../components/IdeaFinalApproverSettings/IdeaFinalApproverSettings";
 import ProjectCreatorSettings from "../../components/ProjectCreatorSettings/ProjectCreatorSettings";
+import GoalWindowSettings from "../../components/GoalWindowSettings/GoalWindowSettings";
 import CreateProjectSettings from "../../components/CreateProjectSettings/CreateProjectSettings";
 import ManageProjectsSettings from "../../components/ManageProjectsSettings/ManageProjectsSettings";
 import useTasksAccess from "../../hooks/useTasksAccess";
@@ -299,6 +300,9 @@ const Settings = () => {
               </button>
             </div>
           </div>
+
+          {/* Admin only: open or close the goal windows for chosen dates */}
+          {isAdmin && <GoalWindowSettings />}
 
           {/* Admin only: Innovation Idea final approvers */}
           {isAdmin && <IdeaFinalApproverSettings />}

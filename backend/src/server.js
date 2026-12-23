@@ -15,6 +15,7 @@ const { startGoalWindowReminderJob } = require('./jobs/goalWindowReminderJob');
 const { startTaskDueReminderJob } = require('./jobs/taskDueReminderJob');
 const { startIdeaDueReminderJob } = require('./jobs/ideaDueReminderJob');
 const { logGoalEntryOverrideMode } = require('./utils/fiscalQuarter');
+const { startGoalWindowOverrideRefresh } = require('./services/goalWindowOverrideService');
 const logger = require('./utils/logger');
 
 // Forgot Password OTPs and reset tokens are hashed with OTP_SECRET; refuse to
@@ -45,6 +46,7 @@ const evaluationRoutes = require('./routes/evaluationRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const ideaRoutes = require('./routes/ideaRoutes');
 const taskRoutes = require('./routes/taskRoutes');
+const goalWindowRoutes = require('./routes/goalWindowRoutes');
 
 const app = express();
 
@@ -114,6 +116,7 @@ app.use('/api/v1/evaluation', evaluationRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/ideas', ideaRoutes);
 app.use('/api/v1/tasks', taskRoutes);
+app.use('/api/v1/goal-windows', goalWindowRoutes);
 
 // ============================================================
 // HTTP + Socket.IO server
@@ -188,8 +191,11 @@ setIO(io);
 // Port configuration and server startup
 const PORT = process.env.PORT || 5000;
 
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, async () => {
     console.log(`Server (HTTP + Socket.IO) is running smoothly on port ${PORT}`);
+    // Admin goal window overrides first, so the window reminder job's first
+    // run already sees them.
+    await startGoalWindowOverrideRefresh();
     startGoalDueReminderJob();
     startGoalWindowReminderJob();
     startTaskDueReminderJob();

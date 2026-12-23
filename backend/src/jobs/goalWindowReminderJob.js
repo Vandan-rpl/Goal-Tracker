@@ -96,7 +96,8 @@ const getDueReminders = (today) => {
 
   for (const window of WINDOWS) {
     const upcoming = window.getWindow(opensOn);
-    if (sameDay(upcoming.startDate, opensOn)) {
+    // isOpen: an Admin close override for that day means it won't open.
+    if (upcoming.isOpen && sameDay(upcoming.startDate, opensOn)) {
       due.push({ window, stage: GoalWindowReminderStage.OPENING, ...upcoming });
     }
 

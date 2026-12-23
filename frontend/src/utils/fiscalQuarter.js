@@ -57,7 +57,7 @@ export const getQuarterLastMonthWindow = (startDay, endDay, date = new Date()) =
 };
 
 //Goal add window
-export const getGoalCreationWindow = (date = new Date()) => {
+export const getDefaultGoalCreationWindow = (date = new Date()) => {
   const reopeningStart = new Date(2026, 10, 1);
   const reopeningEnd = new Date(2026, 10, 20);
   const today = new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -86,7 +86,7 @@ export const getGoalCreationWindow = (date = new Date()) => {
 };
 
 //Manager/HOD approval window
-export const getManagerHodApprovalWindow = (date = new Date()) => {
+export const getDefaultManagerHodApprovalWindow = (date = new Date()) => {
   const reopeningStart = new Date(2026, 10, 14);
   const reopeningEnd = new Date(2026, 10, 30);
   const today = new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -95,17 +95,6 @@ export const getManagerHodApprovalWindow = (date = new Date()) => {
     return {
       startDate: reopeningStart,
       endDate: reopeningEnd,
-      isOpen: true,
-    };
-  }
-
-  // One-day reopening (same as the backend): Manager/HOD approval open again
-  // on 22 Dec 2026 only.
-  const hodOneDayReopen = new Date(2026, 11, 22);
-  if (today.getTime() === hodOneDayReopen.getTime()) {
-    return {
-      startDate: hodOneDayReopen,
-      endDate: hodOneDayReopen,
       isOpen: true,
     };
   }
@@ -126,7 +115,7 @@ export const getManagerHodApprovalWindow = (date = new Date()) => {
   return getQuarterLastMonthWindow(1, 15, date);
 };
 
-export const getCfoApprovalWindow = (date = new Date()) => {
+export const getDefaultCfoApprovalWindow = (date = new Date()) => {
   const reopeningStart = new Date(2026, 10, 16);
   const reopeningEnd = new Date(2026, 10, 30);
   const today = new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -142,6 +131,79 @@ export const getCfoApprovalWindow = (date = new Date()) => {
 
   return getQuarterLastMonthWindow(1, null, date);
 }
+
+// ------------------------------------------------------------
+// Admin window overrides (same rules as the backend's
+// utils/fiscalQuarter.js). Admin opens or closes a window for a date range on
+// the Settings page; GoalsRoute loads them (services/goalWindowService.js)
+// before any goal page renders. While an override's dates (inclusive) cover
+// a day, that window is forced open or closed; the newest one wins.
+// ------------------------------------------------------------
+export const GOAL_WINDOW_KEYS = Object.freeze({
+  ADD_GOAL: "addGoal",
+  MANAGER_HOD_APPROVAL: "managerHodApproval",
+  CFO_APPROVAL: "cfoApproval",
+});
+
+// [{ id, window, mode: 'OPEN'|'CLOSE', startKey, endKey, note }] newest first.
+// endKey null = no end date (an Admin Open that lasts until Admin closes it).
+let windowOverrides = [];
+
+export const setGoalWindowOverrides = (list = []) => {
+  windowOverrides = (Array.isArray(list) ? list : [])
+    .filter((item) => item && item.window && item.startKey && (item.endKey || item.mode === "OPEN"))
+    .slice()
+    .sort((a, b) => Number(b.id) - Number(a.id));
+};
+
+const keyToDate = (key) => {
+  const [year, month, day] = String(key).split("-").map(Number);
+  return new Date(year, month - 1, day);
+};
+
+const formatOverrideDate = (key) =>
+  keyToDate(key).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+
+const applyWindowOverride = (windowKey, date, getDefault) => {
+  const dayKey = toLocalDateKey(date);
+  const override = windowOverrides.find(
+    (item) =>
+      item.window === windowKey && dayKey >= item.startKey && (!item.endKey || dayKey <= item.endKey)
+  );
+  if (!override) return getDefault(date);
+
+  if (override.mode === "OPEN") {
+    return {
+      startDate: keyToDate(override.startKey),
+      // No To date: open until Admin closes it; report it as open through
+      // the day asked about (so no "closes in 2 days" reminder fires).
+      endDate: override.endKey ? keyToDate(override.endKey) : keyToDate(dayKey),
+      isOpen: true,
+      ...(override.note
+        ? { note: override.note }
+        : override.endKey ? {} : { note: "Opened by Admin until further notice." }),
+      overrideMode: override.mode,
+    };
+  }
+
+  return {
+    ...getDefault(date),
+    isOpen: false,
+    note:
+      override.note ||
+      `Closed by Admin from ${formatOverrideDate(override.startKey)} to ${formatOverrideDate(override.endKey)}.`,
+    overrideMode: override.mode,
+  };
+};
+
+export const getGoalCreationWindow = (date = new Date()) =>
+  applyWindowOverride(GOAL_WINDOW_KEYS.ADD_GOAL, date, getDefaultGoalCreationWindow);
+
+export const getManagerHodApprovalWindow = (date = new Date()) =>
+  applyWindowOverride(GOAL_WINDOW_KEYS.MANAGER_HOD_APPROVAL, date, getDefaultManagerHodApprovalWindow);
+
+export const getCfoApprovalWindow = (date = new Date()) =>
+  applyWindowOverride(GOAL_WINDOW_KEYS.CFO_APPROVAL, date, getDefaultCfoApprovalWindow);
 
 export const getFiscalQuarterValue = (dateValue) => {
   if (!dateValue) return "";

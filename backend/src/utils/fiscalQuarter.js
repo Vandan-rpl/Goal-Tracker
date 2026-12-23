@@ -1,3 +1,5 @@
+const { GoalWindow } = require("../constants/goalConstants");
+
 function toDate(dateValue) {
   if (dateValue instanceof Date) return dateValue;
 
@@ -61,7 +63,7 @@ function getQuarterLastMonthWindow(startDay, endDay, date = new Date()) {
   };
 }
 
-function getGoalCreationWindow(date = new Date()) {
+function getDefaultGoalCreationWindow(date = new Date()) {
   const reopeningStart = new Date(2026, 10, 1);
   const reopeningEnd = new Date(2026, 10, 20);
   const today = new Date(toDate(date));
@@ -90,7 +92,7 @@ function getGoalCreationWindow(date = new Date()) {
   return getQuarterLastMonthWindow(...GOAL_CREATION_DAYS, date);
 }
 
-function getManagerHodApprovalWindow(date = new Date()) {
+function getDefaultManagerHodApprovalWindow(date = new Date()) {
   const reopeningStart = new Date(2026, 10, 14);
   const reopeningEnd = new Date(2026, 10, 30);
   const today = new Date(toDate(date));
@@ -100,16 +102,6 @@ function getManagerHodApprovalWindow(date = new Date()) {
     return {
       startDate: reopeningStart,
       endDate: reopeningEnd,
-      isOpen: true,
-    };
-  }
-
-  // One-day reopening: Manager/HOD approval open again on 22 Dec 2026 only.
-  const hodOneDayReopen = new Date(2026, 11, 22);
-  if (today.getTime() === hodOneDayReopen.getTime()) {
-    return {
-      startDate: hodOneDayReopen,
-      endDate: hodOneDayReopen,
       isOpen: true,
     };
   }
@@ -135,7 +127,7 @@ function getManagerHodApprovalWindow(date = new Date()) {
 const MANAGER_HOD_EXTENSION_NOTE =
   "The goal approval timeline has been revised for this quarter only, to 01 Dec 2026 - 20 Dec 2026. The regular timeline (days 1-15 of the quarter's last month) applies from next quarter.";
 
-function getCfoApprovalWindow(date = new Date()) {
+function getDefaultCfoApprovalWindow(date = new Date()) {
   const reopeningStart = new Date(2026, 10, 16);
   const reopeningEnd = new Date(2026, 10, 30);
   const today = new Date(toDate(date));
@@ -150,6 +142,93 @@ function getCfoApprovalWindow(date = new Date()) {
   }
 
   return getQuarterLastMonthWindow(...CFO_APPROVAL_DAYS, date);
+}
+
+// ------------------------------------------------------------
+// Admin window overrides (Settings page, stored in a JSON file on the server). Kept in
+// memory so the window functions stay synchronous: services/
+// goalWindowOverrideService.js loads them at startup, after every Admin
+// change and once a minute. While an override's dates (inclusive, server
+// calendar days) cover a day, its window is forced OPEN or CLOSE that day;
+// the newest matching override wins. With none, the normal schedule above
+// applies.
+// ------------------------------------------------------------
+const WINDOW_OVERRIDE_MODES = Object.freeze({ OPEN: "OPEN", CLOSE: "CLOSE" });
+
+// [{ id, window, mode, startKey, endKey, note }] newest first. endKey null =
+// no end date (an Admin Open that lasts until Admin closes it).
+let windowOverrides = [];
+
+function setGoalWindowOverrides(list = []) {
+  windowOverrides = list
+    .filter((item) => item && item.window && item.startKey && (item.endKey || item.mode === WINDOW_OVERRIDE_MODES.OPEN))
+    .slice()
+    .sort((a, b) => Number(b.id) - Number(a.id));
+}
+
+function getGoalWindowOverrides() {
+  return windowOverrides.slice();
+}
+
+const keyToDate = (key) => {
+  const [year, month, day] = key.split("-").map(Number);
+  return new Date(year, month - 1, day);
+};
+
+const formatOverrideDate = (key) =>
+  keyToDate(key).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+
+function findWindowOverride(windowKey, date = new Date()) {
+  const dayKey = formatLocalDateKey(toDate(date));
+  return (
+    windowOverrides.find(
+      (item) =>
+        item.window === windowKey && dayKey >= item.startKey && (!item.endKey || dayKey <= item.endKey),
+    ) || null
+  );
+}
+
+function applyWindowOverride(windowKey, date, getDefault) {
+  const dayKey = formatLocalDateKey(toDate(date));
+  const override = findWindowOverride(windowKey, date);
+  if (!override) return getDefault(date);
+
+  if (override.mode === WINDOW_OVERRIDE_MODES.OPEN) {
+    return {
+      startDate: keyToDate(override.startKey),
+      // No To date: open until Admin closes it; report it as open through
+      // the day asked about (so no "closes in 2 days" reminder fires).
+      endDate: override.endKey ? keyToDate(override.endKey) : keyToDate(dayKey),
+      isOpen: true,
+      ...(override.note
+        ? { note: override.note }
+        : override.endKey ? {} : { note: "Opened by Admin until further notice." }),
+      overrideId: override.id,
+      overrideMode: override.mode,
+    };
+  }
+
+  return {
+    ...getDefault(date),
+    isOpen: false,
+    note:
+      override.note ||
+      `Closed by Admin from ${formatOverrideDate(override.startKey)} to ${formatOverrideDate(override.endKey)}.`,
+    overrideId: override.id,
+    overrideMode: override.mode,
+  };
+}
+
+function getGoalCreationWindow(date = new Date()) {
+  return applyWindowOverride(GoalWindow.ADD_GOAL, date, getDefaultGoalCreationWindow);
+}
+
+function getManagerHodApprovalWindow(date = new Date()) {
+  return applyWindowOverride(GoalWindow.MANAGER_HOD_APPROVAL, date, getDefaultManagerHodApprovalWindow);
+}
+
+function getCfoApprovalWindow(date = new Date()) {
+  return applyWindowOverride(GoalWindow.CFO_APPROVAL, date, getDefaultCfoApprovalWindow);
 }
 
 function getFiscalQuarter(date = new Date()) {
@@ -383,6 +462,12 @@ module.exports = {
   getGoalCreationWindow,
   getManagerHodApprovalWindow,
   getCfoApprovalWindow,
+  getDefaultGoalCreationWindow,
+  getDefaultManagerHodApprovalWindow,
+  getDefaultCfoApprovalWindow,
+  WINDOW_OVERRIDE_MODES,
+  setGoalWindowOverrides,
+  getGoalWindowOverrides,
   getGoLiveOpenQuarters,
   isGoLiveOpenQuarter,
   getOpenGoalEntryQuarters,
