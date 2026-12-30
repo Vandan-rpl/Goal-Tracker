@@ -149,7 +149,6 @@ const changeUserPassword = async (userId, passwordData) => {
       message: "Password changed successfully.",
     };
   } catch (error) {
-    console.error("Error in changeUserPassword:", error);
     throw error;
   }
 };

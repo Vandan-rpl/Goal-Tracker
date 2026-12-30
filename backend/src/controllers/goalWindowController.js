@@ -12,7 +12,6 @@ const handle = (label, fallbackMessage, message, run) => async (req, res) => {
     if (error.statusCode) {
       return errorResponse(res, error.statusCode, error.message, error.errors);
     }
-    console.error(`${label} Error:`, error);
     return errorResponse(res, 500, fallbackMessage, [error.message]);
   }
 };

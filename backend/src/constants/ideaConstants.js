@@ -1,9 +1,3 @@
-/**
- * ============================================================
- * Ideas Module Constants
- * ============================================================
- */
-
 // Single source for the Purpose dropdown 
 // and for backend validation.
 const IDEA_PURPOSES = Object.freeze([

@@ -19,8 +19,6 @@ exports.getNotifications = async (req, res) => {
 
     } catch (error) {
 
-        console.error("Get Notifications Error:", error);
-
         return res.status(500).json({
             success: false,
             message: "Failed to fetch notifications.",
@@ -49,8 +47,6 @@ exports.getNotificationCount = async (req, res) => {
         });
 
     } catch (error) {
-
-        console.error("Notification Count Error:", error);
 
         return res.status(500).json({
             success: false,
@@ -86,8 +82,6 @@ exports.markAsRead = async (req, res) => {
 
     } catch (error) {
 
-        console.error("Mark As Read Error:", error);
-
         return res.status(500).json({
             success: false,
             message: "Failed to mark notification as read.",
@@ -117,8 +111,6 @@ exports.markAllAsRead = async (req, res) => {
         });
 
     } catch (error) {
-
-        console.error("Mark All As Read Error:", error);
 
         return res.status(500).json({
             success: false,
@@ -154,8 +146,6 @@ exports.deleteNotification = async (req, res) => {
 
     } catch (error) {
 
-        console.error("Delete Notification Error:", error);
-
         return res.status(500).json({
             success: false,
             message: "Failed to delete notification.",
@@ -185,8 +175,6 @@ exports.deleteAllNotifications = async (req, res) => {
         });
 
     } catch (error) {
-
-        console.error("Delete All Notifications Error:", error);
 
         return res.status(500).json({
             success: false,

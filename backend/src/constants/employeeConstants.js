@@ -1,14 +1,3 @@
-/**
- * ==========================================================
- * Employee Module Constants
- * Goal Tracker Management System
- * ==========================================================
- * Author  : Senior Full Stack Developer
- * Database: Microsoft SQL Server
- * Backend : Node.js + Express.js
- * ==========================================================
- */
-
 const EMPLOYEE_STATUS = Object.freeze({
     ACTIVE: "Active",
     INACTIVE: "Inactive",

@@ -24,16 +24,13 @@ const WINDOW_ARGS = {
 };
 const windowArg = String(process.argv[2] || "hod").trim().toLowerCase();
 if (!WINDOW_ARGS[windowArg]) {
-  console.error(`Unknown window "${windowArg}". Use "hod" or "cfo".`);
   process.exit(1);
 }
 
 sendRevisedWindowReminder(WINDOW_ARGS[windowArg])
   .then((summary) => {
-    console.log(`Done: ${summary.reminders} reminder(s), ${summary.emailsSent} email(s) sent.`);
     process.exit(0);
   })
   .catch((error) => {
-    console.error(`Failed: ${error?.message || error}`);
     process.exit(1);
   });

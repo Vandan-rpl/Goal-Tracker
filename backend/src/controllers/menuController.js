@@ -20,8 +20,6 @@ exports.getMenu = async (req, res) => {
 
     } catch (error) {
 
-        console.error("Get Menu Error:", error);
-
         return res.status(500).json({
             success: false,
             message: "Failed to fetch menu.",
@@ -51,8 +49,6 @@ exports.getSidebarMenu = async (req, res) => {
         });
 
     } catch (error) {
-
-        console.error("Sidebar Menu Error:", error);
 
         return res.status(500).json({
             success: false,
@@ -85,8 +81,6 @@ exports.getTopMenu = async (req, res) => {
 
     } catch (error) {
 
-        console.error("Top Menu Error:", error);
-
         return res.status(500).json({
             success: false,
             message: "Failed to fetch top menu.",
@@ -118,8 +112,6 @@ exports.refreshMenu = async (req, res) => {
 
     } catch (error) {
 
-        console.error("Refresh Menu Error:", error);
-
         return res.status(500).json({
             success: false,
             message: "Failed to refresh menu.",
@@ -150,8 +142,6 @@ exports.getPermissions = async (req, res) => {
         });
 
     } catch (error) {
-
-        console.error("Permissions Error:", error);
 
         return res.status(500).json({
             success: false,

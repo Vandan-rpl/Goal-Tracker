@@ -16,8 +16,6 @@ const handleError = (res, error, label, fallbackMessage) => {
         return errorResponse(res, error.statusCode, error.message, error.errors);
     }
 
-    console.error(`${label} Error:`, error);
-
     return errorResponse(res, 500, fallbackMessage);
 };
 
@@ -47,9 +45,6 @@ exports.requestOtp = async (req, res) => {
         if (error.statusCode) {
             return handleError(res, error, "Request Password Reset OTP");
         }
-
-        console.error("Request Password Reset OTP Error:", error);
-
     }
 
     return successResponse(res, 200, ResetMessages.GENERIC_REQUEST, {

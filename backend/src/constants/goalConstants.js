@@ -1,9 +1,3 @@
-/**
- * ============================================================
- * Goal Module Constants
- * ============================================================
- */
-
 // Goal Tracker is open only to grade 303 and above (lower
 // number = more senior, so level <= 303). See utils/goalAccess.js.
 const GOAL_TRACKER_MAX_GRADE = 303;

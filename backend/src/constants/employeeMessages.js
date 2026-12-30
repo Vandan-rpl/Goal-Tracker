@@ -1,13 +1,3 @@
-/**
- * ==========================================================
- * Employee Module Messages
- * Goal Tracker Management System
- * ==========================================================
- * Common success, validation and error messages used
- * across controllers, services and models.
- * ==========================================================
- */
-
 const EMPLOYEE_MESSAGES = Object.freeze({
     // --------------------------------------------------
     // CRUD Success

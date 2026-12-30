@@ -1,9 +1,3 @@
-/**
- * ============================================================
- * Task Tracker Module Constants
- * ============================================================
- */
-
 // Match CK_Tasks_Priority / CK_Tasks_Status in dbo.Tasks.
 const TASK_PRIORITIES = Object.freeze(["Low", "Medium", "High"]);
 

@@ -122,27 +122,6 @@ const validateSmartGoal = async (goalData = {}, options = {}) => {
     if (!weightageIsValidNumber) {
         errors.Weightage = 'Goal must be Achievable: Weightage must be from 5% to 100%, with no more than two decimal places.';
     }
-    // TODO: re-enable after testing
-    // else if (options.pool && options.userId) {
-    //     try {
-    //         const existingTotal = await getExistingWeightageTotal(
-    //             options.pool,
-    //             options.userId,
-    //             options.excludeGoalId,
-    //             Timeline
-    //         );
-    //         const projectedTotal = Math.round((existingTotal + weightageNum) * 100) / 100;
-    //
-    //         if (projectedTotal > 100) {
-    //             errors.Weightage = `Goal must be Achievable: your total Weightage in this fiscal quarter would be ${projectedTotal}% (${existingTotal}% existing + ${weightageNum}% for this goal), which exceeds 100%.`;
-    //         }
-    //     } catch (sumError) {
-    //         console.error('[SMART VALIDATION] Could not compute existing quarterly Weightage total:', sumError.message);
-    //         errors.Weightage = 'Could not verify the total quarterly goal weightage. Please try again.';
-    //     }
-    // }
-
-    // ---------------- Time-bound ----------------
     if (!Timeline) {
         errors.Timeline = 'Goal must be Time-bound: a Timeline (deadline) date is required.';
     } else {

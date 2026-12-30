@@ -16,7 +16,6 @@ const loadProjectCreator = async (req, res, next) => {
         req.user.isProjectCreator = await projectModel.isProjectCreator(pool, Number(req.user.userId));
         next();
     } catch (error) {
-        console.error("Load Project Creator Error:", error);
         return errorResponse(res, 500, "Failed to check project permissions.", [error.message]);
     }
 };

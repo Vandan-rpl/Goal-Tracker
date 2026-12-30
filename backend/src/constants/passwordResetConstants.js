@@ -1,9 +1,3 @@
-/**
- * ============================================================
- * Forgot Password (emailed OTP) Constants
- * ============================================================
- */
-
 const OTP_LENGTH = 6;
 const OTP_VALID_MINUTES = 10;
 const RESET_TOKEN_VALID_MINUTES = 10;

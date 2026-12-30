@@ -1,23 +1,6 @@
 const dashboardService = require("../services/dashboardService");
 
 /**
- * ============================================================
- * Dashboard Controller
- * Enterprise Goal Tracker Management System
- * ============================================================
- *
- * FIX: every method here used to read req.user.companyId /
- * req.user.employeeId / req.user.roleId. None of those exist in the real
- * JWT payload — authController.js only ever signs
- * { userId, username, role, isPasswordChanged }. There is also no
- * multi-tenant "company" concept anywhere else in this schema (no
- * CompanyID column on Users, Goals, or anywhere). Every method below now
- * reads req.user.userId / req.user.role and passes { userId, role } to
- * dashboardService, which was also completely empty (0 bytes) before this
- * fix — see dashboardService.js for the scoping logic.
- */
-
-/**
  * Dashboard Summary
  * GET /api/v1/dashboard/summary
  */

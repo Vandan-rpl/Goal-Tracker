@@ -33,33 +33,6 @@ const getAnalyticsUserIds = async (pool, userId, role) => {
     return scopedUserIds.filter((scopedUserId) => Number(scopedUserId) !== Number(userId));
 };
 
-/**
- * ============================================================
- * SCHEMA FIXES — see the full list in the chat response for context.
- * In short, every query in this file previously referenced a schema
- * that doesn't exist anywhere else in this codebase:
- *   - `Goals` (no `dbo.` prefix)         -> dbo.Goals
- *   - `Status`                           -> GoalStatus
- *   - `GoalId` (as a Goals column)       -> GoalID
- *   - `UserId` (as a Goals column)       -> UserID
- *   - `req.user.roleId` (numeric 1/2/3)  -> req.user.role (string:
- *     'Employee' | 'HOD' | 'BusinessHead' | 'Admin' — see constants/roles.js
- *     and authController.js's JWT payload, which never included a roleId)
- *   - `Departments.DepartmentId` / join `Goals.DepartmentId` -> Goals has
- *     NO DepartmentId column at all; Departments' real PK is
- *     `DepartmentID`, and it only relates to Goals indirectly via
- *     Users.DepartmentID (see adminController.js, the one place this
- *     table is actually queried correctly).
- *   - `Goals.Quarter`                    -> does not exist. There is no
- *     per-goal "Quarter" column anywhere on dbo.Goals. The only real
- *     "quarter" concept in this schema lives in the QuarterlyUpdates
- *     table (Quarter, ProgressPercentage, GoalId — see
- *     ratingController.js's submitQuarterlyUpdate, which is the live,
- *     working writer of that table).
- *   - Ratings are stored in `dbo.HODRatings.Rating` and linked to goals by
- *     `GoalID`; they are not columns on `dbo.Goals`.
- */
-
 // Get high-level summary statistics for the user dashboard
 const getDashboardStats = async (req, res) => {
     const userId = req.user?.UserID || req.user?.userId;
@@ -311,15 +284,6 @@ const getFiscalYearOptions = async (pool, userIds, currentFiscalYear) => {
     return [...years].sort((a, b) => b - a);
 };
 
-/**
- * GET /api/v1/analytics/team-performance?fiscalYear=YYYY&departmentId=N&employeeId=N
- * Manager/HOD/Business Head only. Without employeeId: one row per active
- * direct report (for a Business Head, per active employee under them),
- * narrowed to departmentId when given.
- * With employeeId (must be an active direct report): that employee's
- * quarter rows. Every Quarter Score and Year Score figure comes from
- * getYearlyPerformance, the calculation behind the Final Evaluation page.
- */
 const getTeamPerformance = async (req, res) => {
     const userId = req.user?.UserID || req.user?.userId;
     const role = req.user?.role || req.user?.Role;

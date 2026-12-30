@@ -1,9 +1,3 @@
-/**
- * ============================================================
- * Password Policy and Login Lockout Constants
- * ============================================================
- */
-
 const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_LENGTH = 15;
 

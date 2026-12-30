@@ -953,7 +953,6 @@ const importEmployees = async (req, res) => {
 
 /**
  * Resend Credentials (Admin only).
- * POST /admin/employees/:userId/resend-credentials
  *
  * New temporary password (the old one stops working at once), forced change
  * on next login, then the welcome email. Only for active users with an email.

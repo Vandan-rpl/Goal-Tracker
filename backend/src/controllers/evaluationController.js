@@ -503,23 +503,6 @@ const viewFinalEvaluation = async (req, res) => {
     }
 };
 
-/**
- * POST /api/v1/evaluation/:userId/finalize
- *
- * The actual "generated/submitted by HOD/CFO" trigger point you asked for.
- * NOTE: there is no persisted FinalEvaluations table anywhere in this
- * schema — I didn't invent one. This endpoint computes the exact same
- * figure viewFinalEvaluation does and notifies the employee; it does NOT
- * lock in / snapshot a permanent record. If this evaluation ever feeds
- * compensation or HR decisions, you almost certainly want an immutable,
- * point-in-time record of what was actually communicated (in case goal
- * ratings or weightages change afterward) — that needs a real
- * FinalEvaluations table. Flagged rather than guessed at that design.
- *
- * Only the target employee's HOD, reporting manager, or Business Head can
- * call this (not the employee themselves — finalizing your own evaluation
- * doesn't make sense).
- */
 const finalizeFinalEvaluation = async (req, res) => {
     try {
         const targetUserId = Number(req.params.userId);

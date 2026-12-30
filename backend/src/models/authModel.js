@@ -25,7 +25,6 @@ const getUserById = async (userId) => {
 
     return result.recordset[0];
   } catch (error) {
-    console.error("Error in getUserById:", error);
     throw error;
   }
 };
@@ -49,7 +48,6 @@ const getUserByEmployeeCode = async (employeeCode) => {
 
     return result.recordset[0];
   } catch (error) {
-    console.error("Error in getUserByEmployeeCode:", error);
     throw error;
   }
 };
@@ -73,7 +71,6 @@ const getUserByUsername = async (username) => {
 
     return result.recordset[0];
   } catch (error) {
-    console.error("Error in getUserByUsername:", error);
     throw error;
   }
 };
@@ -97,7 +94,6 @@ const getUserByEmail = async (email) => {
 
     return result.recordset[0];
   } catch (error) {
-    console.error("Error in getUserByEmail:", error);
     throw error;
   }
 };
@@ -121,7 +117,6 @@ const getUserByLogin = async (loginId) => {
 
     return result.recordset[0];
   } catch (error) {
-    console.error("Error in getUserByLogin:", error);
     throw error;
   }
 };
@@ -168,7 +163,6 @@ const createUser = async (userData) => {
 
     return result.recordset[0];
   } catch (error) {
-    console.error("Error in createUser:", error);
     throw error;
   }
 };
@@ -197,7 +191,6 @@ const changePassword = async (passwordData) => {
 
     return true;
   } catch (error) {
-    console.error("Error in changePassword:", error);
     throw error;
   }
 };

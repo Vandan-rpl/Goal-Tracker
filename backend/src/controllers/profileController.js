@@ -22,7 +22,6 @@ exports.getProfile = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Get Profile Error:", error);
 
         return res.status(500).json({
             success: false,
@@ -37,7 +36,6 @@ exports.getApprovers = async (req, res) => {
         const users = await profileService.getApprovers(userId);
         return res.status(200).json({ success: true, data: users });
     } catch (error) {
-        console.error("Get Approvers Error:", error);
         return res.status(500).json({ success: false, message: error.message });
     }
 };
@@ -72,7 +70,6 @@ exports.updateProfile = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Update Profile Error:", error);
 
         return res.status(500).json({
             success: false,
@@ -123,8 +120,6 @@ exports.changePassword = async (req, res) => {
             });
         }
 
-        console.error("Change Password Error:", error);
-
         return res.status(500).json({
             success: false,
             message: error.message || "Failed to change password."
@@ -151,7 +146,6 @@ exports.uploadAvatar = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Upload Avatar Error:", error);
 
         return res.status(500).json({
             success: false,
@@ -175,7 +169,6 @@ exports.removeAvatar = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Remove Avatar Error:", error);
 
         return res.status(500).json({
             success: false,
