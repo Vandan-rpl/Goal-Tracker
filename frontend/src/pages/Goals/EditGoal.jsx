@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { jwtDecode } from "jwt-decode";
 import api from "../../services/api";
+import { getCurrentUserId, getSessionUser } from "../../utils/authSession";
 import { canEditGoal, isApproverRole } from "../../utils/goalEditability";
 import {
   formatQuarterLabel,
@@ -66,10 +66,9 @@ const toDateKey = (value) => (value ? String(value).slice(0, 10) : "");
 
 const getCurrentUser = () => {
   try {
-    const token = localStorage.getItem("token");
-    const user = JSON.parse(localStorage.getItem("user") || "{}");
+    const user = getSessionUser();
     return {
-      userId: token ? jwtDecode(token).userId : null,
+      userId: getCurrentUserId(),
       role:
         user.role ||
         user.Role ||

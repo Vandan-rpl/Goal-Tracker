@@ -20,22 +20,11 @@ export const withPasswordChangeState = (user, mustChange) => ({
 });
 
 // Called by the axios response interceptors. The interceptors can't reach
-// AuthContext, so the stored user is updated and the page fully reloaded on
-// the force-reset screen, where AuthProvider re-reads localStorage.
+// AuthContext, so the page is fully reloaded on the force-reset screen:
+// AuthProvider restores the session from the refresh token cookie, and the
+// refresh response carries the current "must change password" state.
 export const handlePasswordChangeRequired = (data) => {
   if (data?.code !== PASSWORD_CHANGE_REQUIRED) return false;
-
-  try {
-    const stored = localStorage.getItem("user");
-    if (stored) {
-      localStorage.setItem(
-        "user",
-        JSON.stringify(withPasswordChangeState(JSON.parse(stored), true)),
-      );
-    }
-  } catch {
-    // Unreadable stored user: the force-reset page sends them to login.
-  }
 
   if (window.location.pathname !== FORCE_RESET_PATH) {
     window.location.assign(FORCE_RESET_PATH);

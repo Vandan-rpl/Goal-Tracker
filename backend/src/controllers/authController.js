@@ -6,6 +6,9 @@ const { validateNewPassword, passwordErrorMessage } = require("../validations/pa
 const withTransaction = require("../utils/withTransaction");
 const { hasGoalTrackerAccess, hasTaskTrackerAccess } = require("../utils/goalAccess");
 const jointAccountabilityModel = require("../models/jointAccountabilityModel");
+const sessionService = require("../services/sessionService");
+const { setRefreshCookie, clearRefreshCookie, readRefreshCookie } = require("../utils/refreshCookie");
+const { JWT_SECRET, ACCESS_TOKEN_EXPIRES_IN } = require("../config/authConfig");
 const {
   BCRYPT_SALT_ROUNDS,
   MAX_FAILED_LOGINS,
@@ -83,6 +86,63 @@ const clearFailedLogins = async (pool, userId) => {
   return result.rowsAffected[0] === 1;
 };
 
+/**
+ * Access token (short-lived JWT) for a user row with UserID, Username, Role
+ * and DefaultPasswordFlag. Same claims as before the refresh token change.
+ */
+const signAccessToken = (user) =>
+  jwt.sign(
+    {
+      userId: user.UserID,
+      username: user.Username,
+      role: user.Role,
+      isPasswordChanged: !toBool(user.DefaultPasswordFlag),
+    },
+    JWT_SECRET,
+    { expiresIn: ACCESS_TOKEN_EXPIRES_IN },
+  );
+
+/**
+ * The `data` of a login / refresh response: a new access token plus the
+ * user's details, read from the DB row passed in.
+ */
+const buildSessionData = async (user) => {
+  // DefaultPasswordFlag is the source of truth for "must change password"
+  // (the same column verifyToken enforces on every protected request).
+  // isPasswordChanged is derived from it so the two can never disagree
+  // in the token/response, even if the DB columns have drifted.
+  const defaultPasswordFlag = toBool(user.DefaultPasswordFlag);
+  const isPasswordChanged = !defaultPasswordFlag;
+
+  const fullName = [user.FirstName, user.LastName]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+
+  const goalAccess = hasGoalTrackerAccess({ role: user.Role, grade: user.Grade });
+
+  return {
+    token: signAccessToken(user),
+    userId: user.UserID,
+    isPasswordChanged,
+    defaultPasswordFlag,
+    username: user.Username,
+    email: user.Email,
+    role: user.Role,
+    firstName: user.FirstName || "",
+    lastName: user.LastName || "",
+    fullName,
+    FullName: fullName,
+    // Goal Tracker is for grade 303 and above (Task Tracker is open to all); the
+    // frontend hides Goal Tracker otherwise.
+    hasGoalAccess: goalAccess,
+    hasTaskAccess: hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
+    // Below the grade but a joint user on someone's goal: the frontend
+    // shows the Goal Tracker with only the Joint Goals pages.
+    hasJointGoals: !goalAccess && (await jointAccountabilityModel.userHasJointGoals(user.UserID)),
+  };
+};
+
 // User Login Controller
 const login = async (req, res) => {
   // Login is by email only (usernames are no longer accepted).
@@ -145,55 +205,18 @@ const login = async (req, res) => {
       return lockedOut(res);
     }
 
-    // DefaultPasswordFlag is the source of truth for "must change password"
-    // (the same column verifyToken enforces on every protected request).
-    // isPasswordChanged is derived from it so the two can never disagree
-    // in the token/response, even if the DB columns have drifted.
-    const defaultPasswordFlag = toBool(user.DefaultPasswordFlag);
-    const isPasswordChanged = !defaultPasswordFlag;
-
-    const token = jwt.sign(
-      {
-        userId: user.UserID,
-        username: user.Username,
-        role: user.Role,
-        isPasswordChanged,
-      },
-      process.env.JWT_SECRET || "default_jwt_secret",
-      { expiresIn: "8h" },
-    );
-
-    const fullName = [user.FirstName, user.LastName]
-      .filter(Boolean)
-      .join(" ")
-      .trim();
-
-    const goalAccess = hasGoalTrackerAccess({ role: user.Role, grade: user.Grade });
+    // New session for this device (several devices may be logged in at
+    // once): the refresh token goes only into the httpOnly cookie.
+    const refreshToken = await sessionService.startSession(user.UserID);
+    const data = await buildSessionData(user);
+    setRefreshCookie(res, refreshToken);
 
     return res.status(200).json({
       success: true,
-      message: !isPasswordChanged
+      message: !data.isPasswordChanged
         ? "Login successful. Password reset required."
         : "Login successful.",
-      data: {
-        token,
-        isPasswordChanged,
-        defaultPasswordFlag,
-        username: user.Username,
-        email: user.Email,
-        role: user.Role,
-        firstName: user.FirstName || "",
-        lastName: user.LastName || "",
-        fullName,
-        FullName: fullName,
-        // Goal Tracker is for grade 303 and above (Task Tracker is open to all); the
-        // frontend hides Goal Tracker otherwise.
-        hasGoalAccess: goalAccess,
-        hasTaskAccess: hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
-        // Below the grade but a joint user on someone's goal: the frontend
-        // shows the Goal Tracker with only the Joint Goals pages.
-        hasJointGoals: !goalAccess && (await jointAccountabilityModel.userHasJointGoals(user.UserID)),
-      },
+      data,
     });
   } catch (error) {
     console.error("Login Error:", error);
@@ -246,8 +269,10 @@ const forceResetPassword = async (req, res) => {
 
     // Explicitly set IsPasswordChanged = 1 and clear DefaultPasswordFlag.
     // Only if the hash is still the one checked above; the old hash goes
-    // into PasswordHistory in the same transaction.
-    const changed = await withTransaction(async (transaction) => {
+    // into PasswordHistory in the same transaction. Every session of the
+    // user (all devices) is ended, and this device, which stays logged in,
+    // gets a new one.
+    const refreshToken = await withTransaction(async (transaction) => {
       const updated = await transaction
         .request()
         .input("UserID", sql.Int, userId)
@@ -263,7 +288,7 @@ const forceResetPassword = async (req, res) => {
             `);
 
       if (updated.rowsAffected[0] === 0) {
-        return false;
+        return null;
       }
 
       await passwordHistoryModel.archivePassword(
@@ -272,16 +297,26 @@ const forceResetPassword = async (req, res) => {
         user.PasswordHash,
         toBool(user.DefaultPasswordFlag),
       );
-      return true;
+
+      await sessionService.revokeAllUserSessions(
+        transaction,
+        userId,
+        sessionService.RevokedReason.PASSWORD_CHANGE,
+      );
+      return sessionService.startSession(userId, transaction);
     });
 
-    if (!changed) {
+    if (!refreshToken) {
       return passwordRejected(res, [PasswordMessages.CHANGED_ELSEWHERE], 409);
     }
+
+    setRefreshCookie(res, refreshToken);
+    const activeUser = await sessionService.getActiveUser(pool, userId);
 
     return res.status(200).json({
       success: true,
       message: "Password reset successfully. You can now access the dashboard.",
+      data: activeUser ? await buildSessionData(activeUser) : null,
     });
   } catch (error) {
     console.error("Password Reset Error:", error);
@@ -290,6 +325,53 @@ const forceResetPassword = async (req, res) => {
       message: "Internal server error during password reset.",
       errors: error.message,
     });
+  }
+};
+
+/**
+ * POST /auth/refresh - the refresh token cookie for a new access token.
+ * The same refresh token is extended (rolling 30 days). 401 when the token is
+ * missing, expired or revoked, or the user is inactive:
+ * the frontend then shows the login page.
+ */
+const refresh = async (req, res) => {
+  try {
+    const refreshToken = readRefreshCookie(req);
+    const result = await sessionService.refreshSession(refreshToken);
+
+    if (!result.ok) {
+      clearRefreshCookie(res);
+      return res.status(401).json({
+        success: false,
+        code: "REFRESH_REJECTED",
+        message: "Your session has ended. Please log in again.",
+      });
+    }
+
+    // Same token, with the cookie's own expiry extended too.
+    setRefreshCookie(res, refreshToken);
+    return res.status(200).json({
+      success: true,
+      data: await buildSessionData(result.user),
+    });
+  } catch (error) {
+    console.error("Refresh Token Error:", error);
+    return res.status(500).json({ success: false, message: "Could not refresh the session." });
+  }
+};
+
+/**
+ * POST /auth/logout - ends this device's session (from the cookie, so it
+ * works even after the access token has expired) and clears the cookie.
+ */
+const logout = async (req, res) => {
+  clearRefreshCookie(res);
+  try {
+    await sessionService.endSession(readRefreshCookie(req));
+    return res.status(200).json({ success: true, message: "Logged out." });
+  } catch (error) {
+    console.error("Logout Error:", error);
+    return res.status(500).json({ success: false, message: "Logout could not be recorded." });
   }
 };
 
@@ -318,6 +400,8 @@ const getAccess = async (req, res) => {
 
 module.exports = {
   login,
+  refresh,
+  logout,
   forceResetPassword,
   getAccess,
 };

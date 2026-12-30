@@ -14,6 +14,7 @@ const { startGoalDueReminderJob } = require('./jobs/goalDueReminderJob');
 const { startGoalWindowReminderJob } = require('./jobs/goalWindowReminderJob');
 const { startTaskDueReminderJob } = require('./jobs/taskDueReminderJob');
 const { startIdeaDueReminderJob } = require('./jobs/ideaDueReminderJob');
+const { startRefreshTokenCleanupJob } = require('./jobs/refreshTokenCleanupJob');
 const { logGoalEntryOverrideMode } = require('./utils/fiscalQuarter');
 const { startGoalWindowOverrideRefresh } = require('./services/goalWindowOverrideService');
 const logger = require('./utils/logger');
@@ -56,8 +57,33 @@ const app = express();
 app.set('trust proxy', 1);
 
 // CORS origin is shared between Express and Socket.IO so both stay in sync
-// if the frontend URL ever changes.
-const FRONTEND_ORIGIN = process.env.FRONTEND_URL || 'http://localhost:5173';
+// if the frontend URL ever changes. Credentials (the refresh token cookie)
+// are allowed only for this one exact origin: never a wildcard. Outside
+// development FRONTEND_URL must be set.
+const resolveFrontendOrigin = () => {
+    const configured = (process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
+    if (!configured) {
+        if (process.env.NODE_ENV === 'development') return 'http://localhost:5173';
+        throw new Error('FRONTEND_URL is not set. Set it to the exact GATI website address (e.g. https://gati.example.com).');
+    }
+    if (configured.includes('*')) {
+        throw new Error('FRONTEND_URL must be one exact address, not a wildcard.');
+    }
+    try {
+        // Origin only: scheme + host (+ port), no path.
+        return new URL(configured).origin;
+    } catch {
+        throw new Error(`FRONTEND_URL "${configured}" is not a valid URL.`);
+    }
+};
+
+let FRONTEND_ORIGIN;
+try {
+    FRONTEND_ORIGIN = resolveFrontendOrigin();
+} catch (error) {
+    console.error(`[STARTUP] ${error.message}`);
+    process.exit(1);
+}
 
 // Middleware setup for CORS and JSON body parsing
 app.use(cors({
@@ -200,4 +226,5 @@ httpServer.listen(PORT, async () => {
     startGoalWindowReminderJob();
     startTaskDueReminderJob();
     startIdeaDueReminderJob();
+    startRefreshTokenCleanupJob();
 });

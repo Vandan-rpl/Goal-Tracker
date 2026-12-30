@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
-import { jwtDecode } from "jwt-decode";
 import api from "../../services/api";
+import { getCurrentUserId, getSessionUser } from "../../utils/authSession";
 import GoalStatusStepper from "../../components/GoalStatusStepper/GoalStatusStepper";
 import GoalHistory from "./Goalhistory";
 import MarkCompleteButton from "../../components/GoalCompletion/MarkCompleteButton";
@@ -50,7 +50,7 @@ const ViewGoal = () => {
   const [submittingLastSubGoal, setSubmittingLastSubGoal] = useState(false);
 
   // User & Role parsing
-  const user = JSON.parse(localStorage.getItem("user") || "{}");
+  const user = getSessionUser();
 
   const rawRole =
     user.role ||
@@ -112,15 +112,7 @@ const ViewGoal = () => {
     approvalWindow?.isOpen === true || isApprovalWindowExempt;
 
   const reviewableStatuses = REVIEWABLE_GOAL_STATUSES;
-  let loggedInUserId = null;
-  try {
-    const token = localStorage.getItem("token");
-    if (token) {
-      loggedInUserId = jwtDecode(token).userId;
-    }
-  } catch (e) {
-    loggedInUserId = null;
-  }
+  const loggedInUserId = getCurrentUserId();
 
   const isGoalOwner =
     goal &&

@@ -3,6 +3,7 @@ const { issueTemporaryPassword } = require("./authService");
 const welcomeMailQueue = require("./welcomeMailQueue");
 const passwordHistoryModel = require("../models/passwordHistoryModel");
 const withTransaction = require("../utils/withTransaction");
+const sessionService = require("./sessionService");
 const logger = require("../utils/logger");
 
 /**
@@ -109,6 +110,8 @@ const activateUsers = async (candidates) => {
           WHERE UserID = @UserID
         `);
       await passwordHistoryModel.archivePassword(transaction, user.UserID, current.PasswordHash, true);
+      // New temporary password: any old session ends.
+      await sessionService.revokeAllUserSessions(transaction, user.UserID, sessionService.RevokedReason.PASSWORD_RESET);
       mailedUsers.push({ user: current, temporaryPassword });
     }
 

@@ -1,31 +1,23 @@
 import { useEffect, useState } from "react";
-import { jwtDecode } from "jwt-decode";
 import useAuth from "./useAuth";
+import { getCurrentUserId, getSessionKey } from "../utils/authSession";
 import { getTeamMembers } from "../services/teamService";
 import { getIdeaFinalApprovers } from "../services/ideaService";
 
 // "Has reportees" uses the Goal Tracker's own team check: GET /teams/members
 // returns the active users whose Reporting Manager or HOD is the logged-in
 // user. "Is final approver" checks the logged-in user against the active
-// idea final approvers. Cached per token so the sidebar and the route guard
-// share one request and a different login re-checks.
-let cachedToken = null;
+// idea final approvers. Cached per login session so the sidebar and the
+// route guard share one request and a different login re-checks.
+let cachedKey = null;
 let cachedRequest = null;
 
-const getTokenUserId = (token) => {
-  try {
-    return jwtDecode(token)?.userId ?? null;
-  } catch {
-    return null;
-  }
-};
-
 const fetchIdeasAccess = () => {
-  const token = localStorage.getItem("token");
+  const key = getSessionKey();
 
-  if (token !== cachedToken || !cachedRequest) {
-    cachedToken = token;
-    const userId = getTokenUserId(token);
+  if (key !== cachedKey || !cachedRequest) {
+    cachedKey = key;
+    const userId = getCurrentUserId();
 
     cachedRequest = Promise.all([
       getTeamMembers()

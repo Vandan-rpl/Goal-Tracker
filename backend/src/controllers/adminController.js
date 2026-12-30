@@ -7,6 +7,7 @@ const welcomeMailQueue = require("../services/welcomeMailQueue");
 const userActivationService = require("../services/userActivationService");
 const passwordHistoryModel = require("../models/passwordHistoryModel");
 const withTransaction = require("../utils/withTransaction");
+const sessionService = require("../services/sessionService");
 const logger = require("../utils/logger");
 const path = require('path');
 const {
@@ -584,6 +585,14 @@ const updateEmployee = async (req, res) => {
       return res
         .status(404)
         .json({ success: false, message: "Employee not found." });
+    // Set inactive: logged out on every device.
+    if (IsActive === false) {
+      await sessionService.revokeAllUserSessions(
+        await poolPromise,
+        userId,
+        sessionService.RevokedReason.DEACTIVATED,
+      );
+    }
     return res.json({
       success: true,
       message: "Employee updated successfully.",
@@ -625,6 +634,12 @@ const deleteEmployee = async (req, res) => {
           .status(404)
           .json({ success: false, message: "Employee not found." });
       }
+      // Deactivated: logged out on every device.
+      await sessionService.revokeAllUserSessions(
+        transaction,
+        userId,
+        sessionService.RevokedReason.DEACTIVATED,
+      );
       await new sql.Request(transaction)
         .input("UserID", sql.Int, userId)
         .query(
@@ -1006,6 +1021,13 @@ const resendCredentials = async (req, res) => {
         userId,
         current.PasswordHash,
         current.DefaultPasswordFlag === true || current.DefaultPasswordFlag === 1,
+      );
+
+      // New temporary password: logged out on every device.
+      await sessionService.revokeAllUserSessions(
+        transaction,
+        userId,
+        sessionService.RevokedReason.PASSWORD_RESET,
       );
       return true;
     });

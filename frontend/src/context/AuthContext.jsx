@@ -1,20 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import axiosInstance from "../api/axios"; // Updated import to match your axios.js service path
-import { jwtDecode } from "jwt-decode";
 import { withPasswordChangeState } from "../utils/passwordChange";
-import { SESSION_EXPIRED_EVENT } from "../utils/authSession";
+import {
+  SESSION_EXPIRED_EVENT,
+  beginSession,
+  clearLegacyStorage,
+  logoutSession,
+  refreshSession,
+  setSessionUser,
+} from "../utils/authSession";
 
 export const AuthContext = createContext(null);
-
-// A stored token is only usable if it decodes and hasn't passed its expiry.
-const isTokenValid = (token) => {
-  try {
-    const { exp } = jwtDecode(token);
-    return !exp || exp * 1000 > Date.now();
-  } catch {
-    return false;
-  }
-};
 
 const normalizeUser = (userData = {}) => {
   const firstName = userData.firstName ?? userData.FirstName ?? "";
@@ -45,82 +41,104 @@ const normalizeUser = (userData = {}) => {
   };
 };
 
+// Full-screen state while the session is restored, so the login page
+// doesn't flash for a user who is still logged in.
+const SessionScreen = ({ offline, onRetry }) => (
+  <div className="min-h-screen flex items-center justify-center bg-slate-50" role="status" aria-live="polite">
+    {offline ? (
+      <div className="text-center px-6">
+        <p className="text-slate-700 font-medium">Can&apos;t reach the server.</p>
+        <p className="text-sm text-slate-500 mt-1">Check your connection and try again.</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          Retry
+        </button>
+      </div>
+    ) : (
+      <div className="flex flex-col items-center gap-3 text-slate-500">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
+        <span className="text-sm">Loading...</span>
+      </div>
+    )}
+  </div>
+);
+
+// Login / refresh response data without the access token (kept in memory
+// by utils/authSession.js, never in React state or web storage).
+const userFromSessionData = (data = {}) => {
+  // eslint-disable-next-line no-unused-vars
+  const { token, ...userData } = data;
+  return normalizeUser(userData);
+};
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUserState] = useState(null);
+  // loading: restoring the session; offline: the server couldn't be reached.
+  const [status, setStatus] = useState("loading");
+
+  // Keeps utils/authSession.js's copy (read outside React) in step.
+  const setUser = useCallback((next) => {
+    setUserState((current) => {
+      const value = typeof next === "function" ? next(current) : next;
+      setSessionUser(value);
+      return value;
+    });
+  }, []);
+
+  // On app load the access token isn't in memory yet: get one with the
+  // refresh token cookie before deciding whether to show the login page.
+  const restoreSession = useCallback(async (isCancelled = () => false) => {
+    setStatus("loading");
+    // Remove the token / user the old login kept in web storage.
+    clearLegacyStorage();
+
+    const result = await refreshSession();
+    if (isCancelled()) return;
+
+    if (result.status === "ok") {
+      const restored = userFromSessionData(result.data);
+      beginSession(result.data.token, restored);
+      setUser(restored);
+      setStatus("ready");
+    } else if (result.status === "rejected") {
+      setUser(null);
+      setStatus("ready");
+    } else {
+      // Network / server error: don't log the user out, offer a retry.
+      setStatus("offline");
+    }
+  }, [setUser]);
 
   useEffect(() => {
-    let ignore = false;
-    const storedUser = localStorage.getItem("user");
-    const token = localStorage.getItem("token");
-    let restored = null;
-    if (storedUser && token && isTokenValid(token)) {
-      try {
-        restored = normalizeUser(JSON.parse(storedUser));
-      } catch {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-      }
-    } else {
-      // Expired or partial session: clear it so protected pages go to login
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
-    }
+    let cancelled = false;
+    restoreSession(() => cancelled);
 
-    if (!restored) {
-      setLoading(false);
-    } else {
-      // Module access (Goal Tracker and Task Tracker = grade 303 and above)
-      // is re-read from the backend on every app load, so a saved session
-      // never shows or hides a module based on an old answer. On failure the
-      // saved values stay (the backend still checks every goal/task request).
-      axiosInstance
-        .get("/auth/access")
-        .then((response) => {
-          const access = response.data?.data;
-          if (access && typeof access.hasGoalAccess === "boolean") {
-            restored = { ...restored, hasGoalAccess: access.hasGoalAccess };
-          }
-          if (access && typeof access.hasTaskAccess === "boolean") {
-            restored = { ...restored, hasTaskAccess: access.hasTaskAccess };
-          }
-          if (access && typeof access.hasJointGoals === "boolean") {
-            restored = { ...restored, hasJointGoals: access.hasJointGoals };
-          }
-          if (access) localStorage.setItem("user", JSON.stringify(restored));
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (ignore) return;
-          setUser(restored);
-          setLoading(false);
-        });
-    }
-
-    // The axios interceptor fires this on a 401. Clearing the user makes
-    // ProtectedRoute send them to the login page.
+    // Fired when the session ends (refresh rejected, account inactive).
+    // Clearing the user makes ProtectedRoute send them to the login page.
     const handleSessionExpired = () => setUser(null);
     window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
     return () => {
-      ignore = true;
+      cancelled = true;
       window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
     };
-  }, []);
+  }, [restoreSession, setUser]);
 
   const login = async (email, password) => {
     try {
-      // Using axiosInstance which already points to http://localhost:5000/api/v1
+      // Using axiosInstance which already points to http://localhost:5000/api/v1.
+      // The refresh token arrives as an httpOnly cookie.
       const response = await axiosInstance.post("/auth/login", {
         email,
         password,
       });
 
       if (response.data && response.data.success) {
-        const { token, ...userData } = response.data.data;
-        const normalizedUser = normalizeUser(userData);
+        const normalizedUser = userFromSessionData(response.data.data);
 
-        localStorage.setItem("token", token);
-        localStorage.setItem("user", JSON.stringify(normalizedUser));
+        beginSession(response.data.data.token, normalizedUser);
         setUser(normalizedUser);
 
         return {
@@ -146,27 +164,38 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // After a successful forced password change. Updates the context as well
-  // as localStorage, otherwise ProtectedRoute (which reads the context) keeps
-  // sending the user back to the force-reset screen until a reload.
-  const markPasswordChanged = () => {
-    setUser((current) => {
-      if (!current) return current;
-      const updated = withPasswordChangeState(current, false);
-      localStorage.setItem("user", JSON.stringify(updated));
-      return updated;
-    });
+  // After a successful forced password change. The backend ended every
+  // session and started a new one for this device: use its new access
+  // token, and update the context, otherwise ProtectedRoute (which reads
+  // the context) keeps sending the user back to the force-reset screen.
+  const markPasswordChanged = (sessionData) => {
+    if (sessionData?.token) {
+      const updated = userFromSessionData(sessionData);
+      beginSession(sessionData.token, updated);
+      setUser(updated);
+      return;
+    }
+    setUser((current) => (current ? withPasswordChangeState(current, false) : current));
   };
 
+  // Ends this device's session on the server (and clears the cookie).
   const logout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
     setUser(null);
+    return logoutSession();
   };
+
+  if (status !== "ready") {
+    return (
+      <SessionScreen
+        offline={status === "offline"}
+        onRetry={() => restoreSession()}
+      />
+    );
+  }
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, markPasswordChanged, loading }}>
-      {!loading && children}
+    <AuthContext.Provider value={{ user, login, logout, markPasswordChanged, loading: false }}>
+      {children}
     </AuthContext.Provider>
   );
 };

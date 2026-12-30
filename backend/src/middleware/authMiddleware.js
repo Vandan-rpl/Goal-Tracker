@@ -1,11 +1,16 @@
 const jwt = require('jsonwebtoken');
 const { poolPromise, sql } = require('../config/db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'default_jwt_secret';
+const { JWT_SECRET } = require('../config/authConfig');
 
 // Error code the frontend looks for to send the user to the forced
 // password change screen (see frontend/src/api/axios.js).
 const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED';
+
+// 401 codes for a bad access token. TOKEN_EXPIRED tells the frontend to get
+// a new access token with the refresh token cookie and retry the request.
+const TOKEN_EXPIRED = 'TOKEN_EXPIRED';
+const TOKEN_INVALID = 'TOKEN_INVALID';
 
 const toBool = (value) => value === true || value === 1 || value === "1";
 
@@ -16,8 +21,8 @@ const decodeAuthToken = (token) => {
     return jwt.verify(token, JWT_SECRET);
 };
 
-// Reads the user's current account state from the DB. The JWT is issued at
-// login and lives for 8h, so its claims go stale the moment the password is
+// Reads the user's current account state from the DB. The access token
+// lives for ACCESS_TOKEN_EXPIRES_IN (15m by default), so its claims can go stale the moment the password is
 // changed (or reset to a temporary one) — the DB is the source of truth.
 // Returns null when the user no longer exists or is inactive.
 const getAccountState = async (userId) => {
@@ -39,6 +44,7 @@ const authenticate = ({ allowPasswordChangeRequired = false } = {}) => async (re
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return res.status(401).json({
             success: false,
+            code: TOKEN_INVALID,
             message: 'Access denied. No token provided or invalid format.'
         });
     }
@@ -48,10 +54,11 @@ const authenticate = ({ allowPasswordChangeRequired = false } = {}) => async (re
     try {
         req.user = decodeAuthToken(token); // { userId, username, role, isPasswordChanged, iat, exp }
     } catch (error) {
-        return res.status(403).json({
+        const expired = error.name === 'TokenExpiredError';
+        return res.status(401).json({
             success: false,
-            message: 'Invalid or expired token.',
-            errors: error.message
+            code: expired ? TOKEN_EXPIRED : TOKEN_INVALID,
+            message: expired ? 'Access token expired.' : 'Invalid token.'
         });
     }
 
@@ -106,5 +113,7 @@ module.exports = {
     verifyRole,
     decodeAuthToken,
     getAccountState,
-    PASSWORD_CHANGE_REQUIRED
+    PASSWORD_CHANGE_REQUIRED,
+    TOKEN_EXPIRED,
+    TOKEN_INVALID
 };

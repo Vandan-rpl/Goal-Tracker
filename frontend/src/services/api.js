@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { handlePasswordChangeRequired } from '../utils/passwordChange';
+import { attachAccessToken, handleAuthError } from '../utils/authSession';
 
 // FIX: this previously read `VITE_API_BASE_URL` and defaulted to
 // 'http://localhost:5000/api' — but the actual .env only sets
@@ -24,23 +25,23 @@ const api = axios.create({
   },
 });
 
-// Automatically attach authorization token if available
+// The access token lives only in memory (utils/authSession.js); auth
+// requests also send the refresh token cookie.
 api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
+  attachAccessToken,
   (error) => Promise.reject(error)
 );
 
 // A user still on a temporary password is blocked by every protected API;
 // send them to the force-reset screen.
+// An expired access token: refresh once, then retry the request.
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const auth = await handleAuthError(api, error);
+    if (auth?.response) return auth.response;
+    if (auth?.rejectWith) return Promise.reject(auth.rejectWith);
+
     if (error.response?.status === 403) {
       handlePasswordChangeRequired(error.response.data);
     }

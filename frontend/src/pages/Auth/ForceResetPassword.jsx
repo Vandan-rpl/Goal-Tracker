@@ -18,7 +18,7 @@ const ForceResetPassword = () => {
   const { user, markPasswordChanged } = useAuth();
 
   // Public route: without a session there is nothing to change.
-  if (!user || !localStorage.getItem('token')) {
+  if (!user) {
     return <Navigate to="/login" replace />;
   }
 
@@ -30,17 +30,18 @@ const ForceResetPassword = () => {
 
     // The backend checks every password rule and returns all failures.
     try {
-      const token = localStorage.getItem('token');
       const response = await api.post(
         '/auth/reset-password',
-        { currentPassword, newPassword, confirmPassword },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { currentPassword, newPassword, confirmPassword }
       );
 
       setMessage(response.data.message || 'Password reset successfully!');
-      // Updates context + localStorage so ProtectedRoute lets the user through
+      // Every old session was ended and this device got a new one: use its
+      // access token now, and update the context so ProtectedRoute lets
+      // the user through.
+      const sessionData = response.data.data;
       setTimeout(() => {
-        markPasswordChanged();
+        markPasswordChanged(sessionData);
         navigate('/dashboard');
       }, 2000);
     } catch (err) {

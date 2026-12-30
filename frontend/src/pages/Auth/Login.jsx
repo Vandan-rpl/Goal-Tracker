@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { Navigate, useNavigate, useLocation, Link } from 'react-router-dom';
 import useAuth from '../../hooks/useAuth';
 import { needsPasswordChange, FORCE_RESET_PATH } from '../../utils/passwordChange';
 import { toast } from 'react-toastify';
@@ -13,7 +13,7 @@ const Login = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const { login } = useAuth();
+  const { user, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -43,12 +43,9 @@ const Login = () => {
       const res = await login(email.trim(), password);
 
       if (res.success) {
-        // Users on a temporary password (DefaultPasswordFlag = 1) must change it first
-        if (needsPasswordChange(res.data?.data)) {
-          navigate(FORCE_RESET_PATH);
-        } else {
+        // login() set the user, so the redirect below leaves this page.
+        if (!needsPasswordChange(res.data?.data)) {
           toast.success('Login successful!');
-          navigate(redirectTo, { replace: true });
         }
       } else {
         const errorMsg = res.message || 'Login failed. Please check your credentials.';
@@ -64,6 +61,12 @@ const Login = () => {
       setIsLoading(false);
     }
   };
+
+  // Logged in: just now, or a session restored when the app was reopened.
+  // Users on a temporary password (DefaultPasswordFlag = 1) must change it first.
+  if (user) {
+    return <Navigate to={needsPasswordChange(user) ? FORCE_RESET_PATH : redirectTo} replace />;
+  }
 
   return (
     <div className="min-h-screen relative flex items-center justify-center bg-slate-50 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] p-4">

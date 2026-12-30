@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { authFetch } from '../../utils/authSession';
 
 const GoalReview = () => {
   const [rating, setRating] = useState(5);
@@ -21,9 +22,7 @@ const GoalReview = () => {
 
   const fetchGoalDetails = async () => {
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/goals/${goalId}`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-      });
+      const response = await authFetch(`${import.meta.env.VITE_API_URL}/goals/${goalId}`);
       const result = await response.json();
       
       console.log("Goal API Response:", result); // Console ma check karva mate
@@ -44,11 +43,10 @@ const GoalReview = () => {
  const handleSubmitFeedback = async () => {
   setSubmitting(true);
   try {
-    const response = await fetch(`${import.meta.env.VITE_API_URL}/goals/review`, {
+    const response = await authFetch(`${import.meta.env.VITE_API_URL}/goals/review`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${localStorage.getItem('token')}`
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         goalId,

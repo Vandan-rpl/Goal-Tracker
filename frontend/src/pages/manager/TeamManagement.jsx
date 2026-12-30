@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { jwtDecode } from "jwt-decode";
 import {
   getCfoApprovalWindow,
   getCurrentFiscalQuarterValue,
@@ -17,6 +16,7 @@ import { getGoalDisplayStatus, getGoalStatusLabelOf } from "../../utils/goalStat
 import { getRoleLabel } from "../../utils/roleLabel";
 import { getGoalReviewActions } from "../../utils/goalReviewActions";
 import api from "../../services/api";
+import { authFetch, getCurrentUserId } from "../../utils/authSession";
 
 const MAX_GOALS_PER_QUARTER = 10;
 
@@ -214,15 +214,8 @@ const ReviewUserList = ({ users, loading, onViewGoals, isCfo }) => {
   );
 };
 
-// Logged-in user's id from the JWT (same approach as Final Evaluation).
-const getLoggedInUserId = () => {
-  try {
-    const token = localStorage.getItem("token");
-    return token ? jwtDecode(token).userId : null;
-  } catch {
-    return null;
-  }
-};
+// Logged-in user's id from the in-memory access token (same as Final Evaluation).
+const getLoggedInUserId = () => getCurrentUserId();
 
 const TeamManagement = () => {
   const { user } = useAuth();
@@ -295,12 +288,11 @@ const TeamManagement = () => {
   const fetchTeamUsers = async () => {
     try {
       setLoading(true);
-      const response = await fetch(
+      const response = await authFetch(
         `${import.meta.env.VITE_API_URL}/teams/members`,
         {
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("token")}`,
           },
         },
       );
@@ -334,12 +326,11 @@ const TeamManagement = () => {
     setGoals([]);
     setLoading(true);
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `${import.meta.env.VITE_API_URL}/teams/user-goals/${userId}`,
         {
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("token")}`,
           },
         },
       );

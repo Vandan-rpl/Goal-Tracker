@@ -3,6 +3,7 @@ import { useDispatch } from "react-redux";
 import { io } from "socket.io-client";
 import { notificationReceived } from "../redux/slices/notificationSlice";
 import { taskUnseenCountReceived } from "../redux/slices/taskSlice";
+import { getAccessToken, onAccessTokenChange, refreshSession } from "../utils/authSession";
 
 // Same host the REST API lives on (see src/api/axios.js), but WITHOUT the
 // /api/v1 path — Socket.IO manages its own path (/socket.io) on top of the
@@ -15,6 +16,15 @@ const SOCKET_URL =
 // mount/unmount/mount in dev — reuse the same connection instead of piling
 // up duplicate sockets.
 let socket = null;
+
+// Logout / session end: close the socket, so the next login (maybe another
+// user in this tab) connects with its own token.
+onAccessTokenChange((token) => {
+  if (!token && socket) {
+    socket.disconnect();
+    socket = null;
+  }
+});
 
 /**
  * Connects once (per browser tab) to the backend's Socket.IO server using
@@ -31,20 +41,20 @@ const useSocket = () => {
   const audioRef = useRef(null);
 
   useEffect(() => {
-    const token =
-      localStorage.getItem("token") || sessionStorage.getItem("token");
-
     // Not logged in (or logged out) — nothing to connect to yet.
-    if (!token) {
+    if (!getAccessToken()) {
       return undefined;
     }
 
     if (!socket) {
       socket = io(SOCKET_URL, {
-        auth: { token },
+        // A function, so every (re)connect sends the current in-memory
+        // access token, not the one from the first connect.
+        auth: (cb) => cb({ token: getAccessToken() }),
         transports: ["websocket", "polling"],
       });
     }
+    const currentSocket = socket;
 
     // Lazily create the <audio> element once; browsers require at least one
     // prior user gesture on the page before autoplay is allowed, so the
@@ -54,8 +64,19 @@ const useSocket = () => {
       audioRef.current = new Audio("/sounds/notification-ding.wav");
     }
 
+    // The server refused the handshake token (expired): Socket.IO doesn't
+    // retry that by itself, so refresh once and connect again.
+    let refreshTried = false;
     const handleConnectError = (err) => {
       console.error("[socket] connection error:", err.message);
+      if (refreshTried || !/invalid or expired token/i.test(err.message || "")) return;
+      refreshTried = true;
+      refreshSession().then((result) => {
+        if (result.status === "ok" && socket === currentSocket) currentSocket.connect();
+      });
+    };
+    const handleConnect = () => {
+      refreshTried = false;
     };
 
     const handleNewNotification = (notification) => {
@@ -71,14 +92,16 @@ const useSocket = () => {
       dispatch(taskUnseenCountReceived(payload?.count));
     };
 
-    socket.on("connect_error", handleConnectError);
-    socket.on("notification:new", handleNewNotification);
-    socket.on("task:unseen-count", handleTaskUnseenCount);
+    currentSocket.on("connect", handleConnect);
+    currentSocket.on("connect_error", handleConnectError);
+    currentSocket.on("notification:new", handleNewNotification);
+    currentSocket.on("task:unseen-count", handleTaskUnseenCount);
 
     return () => {
-      socket.off("connect_error", handleConnectError);
-      socket.off("notification:new", handleNewNotification);
-      socket.off("task:unseen-count", handleTaskUnseenCount);
+      currentSocket.off("connect", handleConnect);
+      currentSocket.off("connect_error", handleConnectError);
+      currentSocket.off("notification:new", handleNewNotification);
+      currentSocket.off("task:unseen-count", handleTaskUnseenCount);
     };
   }, [dispatch]);
 };

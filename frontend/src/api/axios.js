@@ -1,6 +1,6 @@
 import axios from "axios";
 import { handlePasswordChangeRequired } from "../utils/passwordChange";
-import { handleSessionExpired } from "../utils/authSession";
+import { attachAccessToken, handleAuthError } from "../utils/authSession";
 
 const axiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_URL,
@@ -14,18 +14,10 @@ const axiosInstance = axios.create({
 // ==============================
 // Request Interceptor
 // ==============================
+// The access token lives only in memory (utils/authSession.js); auth
+// requests also send the refresh token cookie.
 axiosInstance.interceptors.request.use(
-  (config) => {
-    const token =
-      localStorage.getItem("token") ||
-      sessionStorage.getItem("token");
-
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-
-    return config;
-  },
+  attachAccessToken,
   (error) => Promise.reject(error)
 );
 
@@ -35,7 +27,13 @@ axiosInstance.interceptors.request.use(
 axiosInstance.interceptors.response.use(
   (response) => response,
 
-  (error) => {
+  async (error) => {
+    // Expired access token: refresh once, then retry the request.
+    const auth = await handleAuthError(axiosInstance, error);
+    if (auth?.response) return auth.response;
+    if (auth?.rejectWith) return Promise.reject(auth.rejectWith);
+    if (auth?.expired) return Promise.reject(error.response?.data || error);
+
     if (!error.response) {
       return Promise.reject({
         success: false,
@@ -47,11 +45,8 @@ axiosInstance.interceptors.response.use(
 
     switch (status) {
       case 401:
-        // A failed login is also a 401; that's a wrong password, not an
-        // expired session, so leave it to the login page to report.
-        if (!error.config?.url?.includes("/auth/login")) {
-          handleSessionExpired();
-        }
+        // Session 401s were handled above. A failed login is also a 401;
+        // that's a wrong password, so the login page reports it.
         break;
 
       case 403:

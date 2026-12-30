@@ -5,7 +5,6 @@ const requiredEnv = [
   "DB_USER",
   "DB_PASSWORD",
   "JWT_SECRET",
-  "JWT_EXPIRES_IN",
 ];
 
 const validateEnv = () => {

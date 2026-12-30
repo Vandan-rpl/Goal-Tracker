@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { JWT_SECRET, ACCESS_TOKEN_EXPIRES_IN } = require("../config/authConfig");
 
 /**
  * Generate JWT Access Token
@@ -7,8 +8,8 @@ const jwt = require("jsonwebtoken");
  */
 const generateToken = (payload) => {
   try {
-    return jwt.sign(payload, process.env.JWT_SECRET, {
-      expiresIn: process.env.JWT_EXPIRES_IN,
+    return jwt.sign(payload, JWT_SECRET, {
+      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
     });
   } catch (error) {
     throw new Error("Failed to generate authentication token.");
@@ -22,7 +23,7 @@ const generateToken = (payload) => {
  */
 const verifyToken = (token) => {
   try {
-    return jwt.verify(token, process.env.JWT_SECRET);
+    return jwt.verify(token, JWT_SECRET);
   } catch (error) {
     throw new Error("Invalid or expired authentication token.");
   }

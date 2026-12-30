@@ -101,7 +101,7 @@ const PersonPicker = ({ label, emptyLabel, people, value, assignedId, editing, o
 
 const Settings = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const isAdmin = String(user?.Role || user?.role || "").toLowerCase() === "admin";
   // Same project-create right the backend checks (CFO or an Admin-added creator).
   const { canCreateProjects } = useTasksAccess();
@@ -190,8 +190,8 @@ const Settings = () => {
   });
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+    // Ends this device's session on the server and clears the cookie.
+    logout();
     navigate("/login");
   };
 

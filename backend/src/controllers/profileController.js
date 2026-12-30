@@ -1,4 +1,5 @@
 const profileService = require("../services/profileService");
+const { clearRefreshCookie } = require("../utils/refreshCookie");
 
 /**
  * Profile Controller
@@ -102,6 +103,9 @@ exports.changePassword = async (req, res) => {
             user,
             { currentPassword, newPassword, confirmPassword }
         );
+
+        // Every session was ended with the password change.
+        clearRefreshCookie(res);
 
         return res.status(200).json({
             success: true,

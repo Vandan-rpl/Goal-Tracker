@@ -1,5 +1,6 @@
 const { poolPromise, sql } = require("../config/db");
 const { issueTemporaryPassword } = require("./authService");
+const sessionService = require("./sessionService");
 const {
   parseEmployeeWorkbook,
   baseUsername,
@@ -503,6 +504,10 @@ const importEmployees = async (buffer, { dryRun = false, deactivateMissing = fal
           AND Role <> 'Admin'
       `);
     report.pendingActivation = pendingResult.rowsAffected[0];
+
+    // Users made inactive above (missing from the file, or pending
+    // activation) are logged out on every device.
+    await sessionService.revokeSessionsOfInactiveUsers(transaction);
 
     if (dryRun) {
       await transaction.rollback();

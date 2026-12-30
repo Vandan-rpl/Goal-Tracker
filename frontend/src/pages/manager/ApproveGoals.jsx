@@ -13,7 +13,6 @@ import { getRoleLabel } from "../../utils/roleLabel";
 
 const ApproveGoals = () => {
   const { user } = useAuth();
-  const token = user?.token || localStorage.getItem('token');
   
   const [teamMembers, setTeamMembers] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
@@ -30,7 +29,7 @@ const ApproveGoals = () => {
   useEffect(() => {
     const fetchTeam = async () => {
       try {
-        const response = await getTeamMembers(token);
+        const response = await getTeamMembers();
         if (response.success) {
           setTeamMembers(response.data);
         }
@@ -41,14 +40,14 @@ const ApproveGoals = () => {
       }
     };
     fetchTeam();
-  }, [token]);
+  }, []);
 
   const handleSelectMember = async (member) => {
     setSelectedUser(member);
     setGoalsLoading(true);
     setMessage({ text: '', type: '' });
     try {
-      const response = await getUserGoalsByManager(member.UserID, token);
+      const response = await getUserGoalsByManager(member.UserID);
       if (response.success) {
         setUserGoals(response.data);
       }
@@ -61,10 +60,10 @@ const ApproveGoals = () => {
 
   const handleStatusChange = async (goalId, newStatus) => {
     try {
-      const response = await updateGoalStatus(goalId, newStatus, token);
+      const response = await updateGoalStatus(goalId, newStatus);
       if (response.success) {
         setMessage({ text: `Goal successfully updated to ${newStatus}`, type: 'success' });
-        const updatedGoals = await getUserGoalsByManager(selectedUser.UserID, token);
+        const updatedGoals = await getUserGoalsByManager(selectedUser.UserID);
         if (updatedGoals.success) {
           setUserGoals(updatedGoals.data);
         }

@@ -5,6 +5,7 @@ const passwordHistoryModel = require("../models/passwordHistoryModel");
 const { validateNewPassword, passwordErrorMessage } = require("../validations/passwordValidation");
 const withTransaction = require("../utils/withTransaction");
 const AppError = require("../utils/AppError");
+const sessionService = require("./sessionService");
 const { BCRYPT_SALT_ROUNDS, PasswordMessages } = require("../constants/passwordPolicyConstants");
 
 const toBool = (value) => value === true || value === 1 || value === "1";
@@ -153,6 +154,12 @@ const changePassword = async (userData, bodyData) => {
 
         await passwordHistoryModel.archivePassword(
             transaction, userId, user.PasswordHash, toBool(user.DefaultPasswordFlag)
+        );
+
+        // Logged out on every device, this one included: the page sends the
+        // user to the login page.
+        await sessionService.revokeAllUserSessions(
+            transaction, userId, sessionService.RevokedReason.PASSWORD_CHANGE
         );
         return true;
     });

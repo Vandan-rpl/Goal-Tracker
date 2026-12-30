@@ -14,6 +14,12 @@ const { verifyToken, verifyTokenForPasswordChange } = require('../middleware/aut
 // User Login Route
 router.post('/login', authController.login);
 
+// Refresh token (httpOnly cookie, sent only to /auth routes): a new access
+// token, and the refresh token is extended. Logout ends this device's session. Neither
+// needs an access token, so both work after it has expired.
+router.post('/refresh', authController.refresh);
+router.post('/logout', authController.logout);
+
 // Forgot Password (emailed OTP) - public routes
 router.post('/forgot-password/request-otp', passwordResetController.requestOtp);
 router.post('/forgot-password/verify-otp', passwordResetController.verifyOtp);

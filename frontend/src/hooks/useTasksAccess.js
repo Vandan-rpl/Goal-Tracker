@@ -1,21 +1,22 @@
 import { useEffect, useState } from "react";
 import useAuth from "./useAuth";
 import { getTaskAccess } from "../services/taskService";
+import { getSessionKey } from "../utils/authSession";
 
 // GET /tasks/access (isBusinessHead, canViewAll, hasDirectReports,
 // hasProjects, canCreateProjects, canAssignTasks) — the
-// same checks the backend applies. Cached per token so the sidebar and the
-// route guard share one request and a different login re-checks.
-let cachedToken = null;
+// same checks the backend applies. Cached per login session so the sidebar
+// and the route guard share one request and a different login re-checks.
+let cachedKey = null;
 let cachedRequest = null;
 
 const NO_ACCESS = { isBusinessHead: false, canViewAll: false, hasDirectReports: false, hasProjects: false, canCreateProjects: false, canAssignTasks: false };
 
 const fetchTaskAccess = () => {
-  const token = localStorage.getItem("token");
+  const key = getSessionKey();
 
-  if (token !== cachedToken || !cachedRequest) {
-    cachedToken = token;
+  if (key !== cachedKey || !cachedRequest) {
+    cachedKey = key;
     cachedRequest = getTaskAccess().catch(() => {
       // Retry on the next mount instead of caching the failure.
       cachedRequest = null;

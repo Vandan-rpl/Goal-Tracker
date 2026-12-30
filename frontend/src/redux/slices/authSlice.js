@@ -2,8 +2,10 @@ import { createSlice } from '@reduxjs/toolkit';
 
 const initialState = {
     user: null,
-    token: localStorage.getItem('token') || null,
-    isAuthenticated: !!localStorage.getItem('token'),
+    // The access token is kept in memory by utils/authSession.js, never here
+    // or in web storage.
+    token: null,
+    isAuthenticated: false,
     loading: false,
     error: null
 };
@@ -20,10 +22,7 @@ const authSlice = createSlice({
             state.loading = false;
             state.isAuthenticated = true;
             state.user = action.payload.user;
-            state.token = action.payload.token;
-            if (action.payload.token) {
-                localStorage.setItem('token', action.payload.token);
-            }
+            state.token = null;
         },
         loginFailure: (state, action) => {
             state.loading = false;
@@ -33,7 +32,6 @@ const authSlice = createSlice({
             state.user = null;
             state.token = null;
             state.isAuthenticated = false;
-            localStorage.removeItem('token');
         }
     }
 });

@@ -6,6 +6,7 @@ const passwordHistoryModel = require("../models/passwordHistoryModel");
 const { validateNewPassword, passwordErrorMessage } = require("../validations/passwordValidation");
 const { createRateLimiter } = require("../utils/rateLimiter");
 const AppError = require("../utils/AppError");
+const sessionService = require("./sessionService");
 const logger = require("../utils/logger");
 const StatusCodes = require("../constants/statusCodes");
 const {
@@ -385,6 +386,11 @@ const resetPassword = async ({ resetToken, newPassword, confirmPassword, ip }) =
 
         await passwordResetModel.invalidateOpenRows(
             transaction, row.UserID, InvalidatedReason.PASSWORD_RESET, row.ResetID
+        );
+
+        // Logged out on every device.
+        await sessionService.revokeAllUserSessions(
+            transaction, row.UserID, sessionService.RevokedReason.PASSWORD_RESET
         );
 
         return {

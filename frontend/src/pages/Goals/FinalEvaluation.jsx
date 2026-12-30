@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { jwtDecode } from 'jwt-decode';
 import api from '../../services/api';
+import { getCurrentUserId } from '../../utils/authSession';
 import { formatFiscalYearLabel, getCurrentFiscalQuarterValue } from '../../utils/fiscalQuarter';
 import QuarterSummaryTable from '../../components/QuarterSummaryTable/QuarterSummaryTable';
 import {
@@ -91,18 +91,8 @@ const FinalEvaluation = () => {
   const [finalizing, setFinalizing] = useState(false);
   const [finalizeMessage, setFinalizeMessage] = useState('');
 
-  // Same jwt-decode approach used in ViewGoal.jsx —
-  // the stored `user` object in localStorage has no numeric id, so we
-  // decode the JWT itself when we need "who am I" reliably.
-  let loggedInUserId = null;
-  try {
-    const token = localStorage.getItem('token');
-    if (token) {
-      loggedInUserId = jwtDecode(token).userId;
-    }
-  } catch (e) {
-    loggedInUserId = null;
-  }
+  // Logged-in user's id from the in-memory access token (same as ViewGoal.jsx).
+  const loggedInUserId = getCurrentUserId();
 
   // Route supports both /goals/final-evaluation (self) and
   // /goals/final-evaluation/:userId (viewing someone else's, e.g. an HOD

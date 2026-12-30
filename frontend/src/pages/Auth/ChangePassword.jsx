@@ -12,12 +12,14 @@ import {
 import LockResetIcon from "@mui/icons-material/LockReset";
 import profileApi from "../../api/profileApi";
 import { useNavigate } from "react-router-dom";
+import useAuth from "../../hooks/useAuth";
 import PasswordChecklist from "../../components/PasswordChecklist/PasswordChecklist";
 import PasswordErrorList from "../../components/PasswordChecklist/PasswordErrorList";
 import { passwordErrorsFrom } from "../../utils/passwordPolicy";
 
 const ChangePassword = () => {
   const navigate = useNavigate();
+  const { logout } = useAuth();
 
   const [formData, setFormData] = useState({
     currentPassword: "",
@@ -55,7 +57,9 @@ const ChangePassword = () => {
         errors: [],
       });
 
+      // The backend logged the user out on every device, this one included.
       setTimeout(() => {
+        logout();
         navigate("/login");
       }, 1500);
     } catch (error) {

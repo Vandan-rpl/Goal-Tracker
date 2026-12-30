@@ -1,13 +1,10 @@
-import axios from 'axios';
 import api from './api';
 
-const API_URL = import.meta.env.VITE_API_URL;
-
-// Get goals based on logged-in user role
+// Get goals based on logged-in user role. The token argument is no longer
+// needed (the api instance adds the in-memory access token).
+// eslint-disable-next-line no-unused-vars
 export const getGoals = async (token) => {
-    const response = await axios.get(API_URL, {
-        headers: { Authorization: `Bearer ${token}` }
-    });
+    const response = await api.get('');
     return response.data;
 };
 

@@ -55,9 +55,9 @@ const ProfileMenu = ({ compact = false }) => {
 
   const handleLogout = () => {
     handleClose();
+    // Ends this device's session on the server and clears the cookie.
     logout();
     dispatch(logoutRedux());
-    sessionStorage.removeItem("token");
     navigate("/login", { replace: true });
   };
 
