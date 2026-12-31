@@ -2,12 +2,22 @@ const { poolPromise, sql } = require("../config/db");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const passwordHistoryModel = require("../models/passwordHistoryModel");
-const { validateNewPassword, passwordErrorMessage } = require("../validations/passwordValidation");
+const {
+  validateNewPassword,
+  passwordErrorMessage,
+} = require("../validations/passwordValidation");
 const withTransaction = require("../utils/withTransaction");
-const { hasGoalTrackerAccess, hasTaskTrackerAccess } = require("../utils/goalAccess");
+const {
+  hasGoalTrackerAccess,
+  hasTaskTrackerAccess,
+} = require("../utils/goalAccess");
 const jointAccountabilityModel = require("../models/jointAccountabilityModel");
 const sessionService = require("../services/sessionService");
-const { setRefreshCookie, clearRefreshCookie, readRefreshCookie } = require("../utils/refreshCookie");
+const {
+  setRefreshCookie,
+  clearRefreshCookie,
+  readRefreshCookie,
+} = require("../utils/refreshCookie");
 const { JWT_SECRET, ACCESS_TOKEN_EXPIRES_IN } = require("../config/authConfig");
 const {
   BCRYPT_SALT_ROUNDS,
@@ -28,13 +38,23 @@ const {
 const toBool = (value) => value === true || value === 1 || value === "1";
 
 const invalidCredentials = (res) =>
-  res.status(401).json({ success: false, message: LoginMessages.INVALID_CREDENTIALS });
+  res
+    .status(401)
+    .json({ success: false, message: LoginMessages.INVALID_CREDENTIALS });
 
 const passwordRejected = (res, errors, status = 400) =>
-  res.status(status).json({ success: false, message: passwordErrorMessage(errors), errors });
+  res
+    .status(status)
+    .json({ success: false, message: passwordErrorMessage(errors), errors });
 
 const lockedOut = (res) =>
-  res.status(403).json({ success: false, code: "ACCOUNT_LOCKED", message: LoginMessages.LOCKED_OUT });
+  res
+    .status(403)
+    .json({
+      success: false,
+      code: "ACCOUNT_LOCKED",
+      message: LoginMessages.LOCKED_OUT,
+    });
 
 /**
  * One atomic UPDATE per wrong password, so parallel attempts each count.
@@ -74,9 +94,7 @@ const recordFailedLogin = async (pool, userId) => {
  * lockout is running; returns false if one is.
  */
 const clearFailedLogins = async (pool, userId) => {
-  const result = await pool
-    .request()
-    .input("UserID", sql.Int, userId).query(`
+  const result = await pool.request().input("UserID", sql.Int, userId).query(`
       UPDATE dbo.Users
       SET FailedLoginCount = 0, IsLocked = 0, LockoutUntil = NULL
       WHERE UserID = @UserID
@@ -119,7 +137,10 @@ const buildSessionData = async (user) => {
     .join(" ")
     .trim();
 
-  const goalAccess = hasGoalTrackerAccess({ role: user.Role, grade: user.Grade });
+  const goalAccess = hasGoalTrackerAccess({
+    role: user.Role,
+    grade: user.Grade,
+  });
 
   return {
     token: signAccessToken(user),
@@ -139,7 +160,9 @@ const buildSessionData = async (user) => {
     hasTaskAccess: hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
     // Below the grade but a joint user on someone's goal: the frontend
     // shows the Goal Tracker with only the Joint Goals pages.
-    hasJointGoals: !goalAccess && (await jointAccountabilityModel.userHasJointGoals(user.UserID)),
+    hasJointGoals:
+      !goalAccess &&
+      (await jointAccountabilityModel.userHasJointGoals(user.UserID)),
   };
 };
 
@@ -169,9 +192,8 @@ const login = async (req, res) => {
     // IsLockedOut compares LockoutUntil with GETDATE() in SQL, the same
     // clock that set it. IsLocked = 1 without a LockoutUntil (old data) is
     // not a lock: locking only comes from the 15-minute lockout.
-    const result = await pool
-      .request()
-      .input("Email", sql.VarChar, email).query(`
+    const result = await pool.request().input("Email", sql.VarChar, email)
+      .query(`
                 SELECT TOP 1
                     UserID, Username, FirstName, LastName, PasswordHash, Email, Role, Grade, IsPasswordChanged,
                     DefaultPasswordFlag,
@@ -240,7 +262,10 @@ const forceResetPassword = async (req, res) => {
   try {
     const pool = await poolPromise;
 
-    const user = await passwordHistoryModel.getUserForPasswordChange(pool, userId);
+    const user = await passwordHistoryModel.getUserForPasswordChange(
+      pool,
+      userId,
+    );
 
     if (!user) {
       return res
@@ -356,7 +381,9 @@ const refresh = async (req, res) => {
     });
   } catch (error) {
     console.error("Refresh Token Error:", error);
-    return res.status(500).json({ success: false, message: "Could not refresh the session." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not refresh the session." });
   }
 };
 
@@ -371,7 +398,9 @@ const logout = async (req, res) => {
     return res.status(200).json({ success: true, message: "Logged out." });
   } catch (error) {
     console.error("Logout Error:", error);
-    return res.status(500).json({ success: false, message: "Logout could not be recorded." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Logout could not be recorded." });
   }
 };
 
@@ -379,22 +408,34 @@ const logout = async (req, res) => {
 const getAccess = async (req, res) => {
   try {
     const pool = await poolPromise;
-    const result = await pool.request()
+    const result = await pool
+      .request()
       .input("UserID", sql.Int, req.user.userId)
-      .query("SELECT Role, Grade FROM dbo.Users WHERE UserID = @UserID AND IsActive = 1");
+      .query(
+        "SELECT Role, Grade FROM dbo.Users WHERE UserID = @UserID AND IsActive = 1",
+      );
     const user = result.recordset[0];
-    const goalAccess = Boolean(user) && hasGoalTrackerAccess({ role: user.Role, grade: user.Grade });
+    const goalAccess =
+      Boolean(user) &&
+      hasGoalTrackerAccess({ role: user.Role, grade: user.Grade });
     return res.status(200).json({
       success: true,
       data: {
         hasGoalAccess: goalAccess,
-        hasTaskAccess: Boolean(user) && hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
-        hasJointGoals: Boolean(user) && !goalAccess && (await jointAccountabilityModel.userHasJointGoals(req.user.userId)),
+        hasTaskAccess:
+          Boolean(user) &&
+          hasTaskTrackerAccess({ role: user.Role, grade: user.Grade }),
+        hasJointGoals:
+          Boolean(user) &&
+          !goalAccess &&
+          (await jointAccountabilityModel.userHasJointGoals(req.user.userId)),
       },
     });
   } catch (error) {
     console.error("Get Access Error:", error);
-    return res.status(500).json({ success: false, message: "Failed to check access." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to check access." });
   }
 };
 

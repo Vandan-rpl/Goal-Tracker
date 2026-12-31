@@ -1,53 +1,53 @@
-const { poolPromise, sql } = require('../config/db');
-const { notifyUser } = require('../services/notifyService');
+const { poolPromise, sql } = require("../config/db");
+const { notifyUser } = require("../services/notifyService");
 const {
-    getFiscalQuarter,
-    getFiscalQuarterBounds,
-    getFiscalQuarterBoundsFromLabel,
-    formatLocalDateKey
-} = require('../utils/fiscalQuarter');
+  getFiscalQuarter,
+  getFiscalQuarterBounds,
+  getFiscalQuarterBoundsFromLabel,
+  formatLocalDateKey,
+} = require("../utils/fiscalQuarter");
 const {
-    isAllocatedGoal,
-    isCompletedWithin,
-    completionMarkedDate,
-    evaluationCategory,
-    isOverdueGoal
-} = require('../constants/goalQuarterRules');
+  isAllocatedGoal,
+  isCompletedWithin,
+  completionMarkedDate,
+  evaluationCategory,
+  isOverdueGoal,
+} = require("../constants/goalQuarterRules");
 const {
-    lateAdjustedCreditSql,
-    LATE_COMPLETION_RULE
-} = require('../constants/lateCompletion');
+  lateAdjustedCreditSql,
+  LATE_COMPLETION_RULE,
+} = require("../constants/lateCompletion");
 
 const getFiscalYearEndYear = (date = new Date()) => {
-    const fiscalQuarter = getFiscalQuarter(date).label;
-    return Number(fiscalQuarter.slice(fiscalQuarter.indexOf('-') + 1));
+  const fiscalQuarter = getFiscalQuarter(date).label;
+  return Number(fiscalQuarter.slice(fiscalQuarter.indexOf("-") + 1));
 };
 
 const parseFiscalYear = (value) => {
-    if (value == null) {
-        return getFiscalYearEndYear();
-    }
+  if (value == null) {
+    return getFiscalYearEndYear();
+  }
 
-    if (!/^\d{4}$/.test(String(value))) {
-        return null;
-    }
+  if (!/^\d{4}$/.test(String(value))) {
+    return null;
+  }
 
-    const year = Number(value);
-    return year >= 1900 && year <= 9998 ? year : null;
+  const year = Number(value);
+  return year >= 1900 && year <= 9998 ? year : null;
 };
 
 // BusinessHead is the CFO role in this application and can see everyone.
 // Managers and HODs may see employees in their reporting hierarchy.
 const canAccessEvaluation = async (pool, requesterId, targetUserId) => {
-    const normalizedRequesterId = Number(requesterId);
-    if (normalizedRequesterId === Number(targetUserId)) {
-        return true;
-    }
+  const normalizedRequesterId = Number(requesterId);
+  if (normalizedRequesterId === Number(targetUserId)) {
+    return true;
+  }
 
-    const result = await pool.request()
-        .input('TargetUserID', sql.Int, targetUserId)
-        .input('RequesterID', sql.Int, normalizedRequesterId)
-        .query(`
+  const result = await pool
+    .request()
+    .input("TargetUserID", sql.Int, targetUserId)
+    .input("RequesterID", sql.Int, normalizedRequesterId).query(`
             SELECT
                 target.ReportingManagerID,
                 target.HODID,
@@ -59,31 +59,33 @@ const canAccessEvaluation = async (pool, requesterId, targetUserId) => {
               AND requester.UserID = @RequesterID
         `);
 
-    const target = result.recordset[0];
-    if (!target) {
-        return false;
-    }
+  const target = result.recordset[0];
+  if (!target) {
+    return false;
+  }
 
-    if (String(target.RequesterRole).toUpperCase() === 'BUSINESSHEAD') {
-        return true;
-    }
+  if (String(target.RequesterRole).toUpperCase() === "BUSINESSHEAD") {
+    return true;
+  }
 
-    if (
-        target.HODID === normalizedRequesterId ||
-        target.ReportingManagerID === normalizedRequesterId ||
-        target.BusinessHeadID === normalizedRequesterId
-    ) {
-        return true;
-    }
+  if (
+    target.HODID === normalizedRequesterId ||
+    target.ReportingManagerID === normalizedRequesterId ||
+    target.BusinessHeadID === normalizedRequesterId
+  ) {
+    return true;
+  }
 
-    if (!['MANAGER', 'HOD'].includes(String(target.RequesterRole).toUpperCase())) {
-        return false;
-    }
+  if (
+    !["MANAGER", "HOD"].includes(String(target.RequesterRole).toUpperCase())
+  ) {
+    return false;
+  }
 
-    const teamResult = await pool.request()
-        .input('TargetUserID', sql.Int, targetUserId)
-        .input('RequesterID', sql.Int, normalizedRequesterId)
-        .query(`
+  const teamResult = await pool
+    .request()
+    .input("TargetUserID", sql.Int, targetUserId)
+    .input("RequesterID", sql.Int, normalizedRequesterId).query(`
             WITH TeamMembers AS (
                 SELECT
                     UserID,
@@ -111,77 +113,79 @@ const canAccessEvaluation = async (pool, requesterId, targetUserId) => {
             OPTION (MAXRECURSION 100)
         `);
 
-    return teamResult.recordset.length > 0;
+  return teamResult.recordset.length > 0;
 };
 
 // Read the latest HOD rating for each goal.
 const getGoalsWithRatings = async (pool, userId) => {
-    const goalsRequest = pool.request().input('UserID', sql.Int, userId);
+  const goalsRequest = pool.request().input("UserID", sql.Int, userId);
 
-    const goalsQuery = `
+  const goalsQuery = `
         SELECT GoalID, GoalNumber, GoalTitle, GoalStatus, Weightage, Timeline
         FROM dbo.Goals
         WHERE UserID = @UserID
     `;
 
-    const orderedGoalsQuery = `${goalsQuery} ORDER BY GoalNumber ASC`;
+  const orderedGoalsQuery = `${goalsQuery} ORDER BY GoalNumber ASC`;
 
-    const goalsResult = await goalsRequest.query(orderedGoalsQuery);
-    const goals = goalsResult.recordset;
+  const goalsResult = await goalsRequest.query(orderedGoalsQuery);
+  const goals = goalsResult.recordset;
 
-    if (goals.length === 0) {
-        return [];
-    }
+  if (goals.length === 0) {
+    return [];
+  }
 
-    // Fetch the latest rating for these goals in one query.
-    let hodRatingsByGoalId = {};
-    try {
-        const goalIds = goals.map((g) => g.GoalID);
-        const hodRequest = pool.request();
-        const paramNames = goalIds.map((goalId, i) => {
-            hodRequest.input(`GoalId${i}`, sql.BigInt, goalId);
-            return `@GoalId${i}`;
-        });
+  // Fetch the latest rating for these goals in one query.
+  let hodRatingsByGoalId = {};
+  try {
+    const goalIds = goals.map((g) => g.GoalID);
+    const hodRequest = pool.request();
+    const paramNames = goalIds.map((goalId, i) => {
+      hodRequest.input(`GoalId${i}`, sql.BigInt, goalId);
+      return `@GoalId${i}`;
+    });
 
-        const hodResult = await hodRequest.query(`
+    const hodResult = await hodRequest.query(`
             SELECT GoalID, Rating, Comments AS Feedback, ReviewedDate AS UpdatedAt
             FROM (
                 SELECT GoalID, Rating, Comments, ReviewedDate,
                        ROW_NUMBER() OVER (PARTITION BY GoalID ORDER BY ReviewedDate DESC) AS RatingRank
                 FROM dbo.HODRatings
-                WHERE GoalID IN (${paramNames.join(', ')})
+                WHERE GoalID IN (${paramNames.join(", ")})
             ) AS rankedRatings
             WHERE RatingRank = 1
         `);
 
-        hodRatingsByGoalId = hodResult.recordset.reduce((acc, row) => {
-            acc[row.GoalId] = row;
-            return acc;
-        }, {});
-    } catch (hodErr) {
-        console.error('[EVALUATION] Could not read HODRatings:', hodErr.message);
-    }
+    hodRatingsByGoalId = hodResult.recordset.reduce((acc, row) => {
+      acc[row.GoalId] = row;
+      return acc;
+    }, {});
+  } catch (hodErr) {
+    console.error("[EVALUATION] Could not read HODRatings:", hodErr.message);
+  }
 
-    return goals.map((goal) => {
-        const hodRating = hodRatingsByGoalId[goal.GoalID];
+  return goals.map((goal) => {
+    const hodRating = hodRatingsByGoalId[goal.GoalID];
 
-        const hodRatingDate = hodRating?.UpdatedAt ? new Date(hodRating.UpdatedAt) : null;
+    const hodRatingDate = hodRating?.UpdatedAt
+      ? new Date(hodRating.UpdatedAt)
+      : null;
 
-        const rating = hodRating?.Rating ?? null;
-        const feedback = hodRating?.Feedback ?? null;
-        const ratingSource = hodRatingDate ? 'HODRatings' : null;
+    const rating = hodRating?.Rating ?? null;
+    const feedback = hodRating?.Feedback ?? null;
+    const ratingSource = hodRatingDate ? "HODRatings" : null;
 
-        return {
-            GoalID: goal.GoalID,
-            GoalNumber: goal.GoalNumber,
-            GoalTitle: goal.GoalTitle,
-            GoalStatus: goal.GoalStatus,
-            Weightage: goal.Weightage != null ? Number(goal.Weightage) : 0,
-            Rating: rating != null ? Number(rating) : null,
-            Feedback: feedback || null,
-            RatingSource: ratingSource
-        };
-    });
+    return {
+      GoalID: goal.GoalID,
+      GoalNumber: goal.GoalNumber,
+      GoalTitle: goal.GoalTitle,
+      GoalStatus: goal.GoalStatus,
+      Weightage: goal.Weightage != null ? Number(goal.Weightage) : 0,
+      Rating: rating != null ? Number(rating) : null,
+      Feedback: feedback || null,
+      RatingSource: ratingSource,
+    };
+  });
 };
 
 // Per-quarter Final Evaluation figures for one employee and fiscal year.
@@ -207,22 +211,23 @@ const getGoalsWithRatings = async (pool, userId) => {
 // category. Allocated values stay at the full goal %. Sums and scores use
 // unrounded values; only the returned display figures are rounded.
 const getYearlyPerformance = async (pool, userId, fiscalYear) => {
-    const fiscalQuarters = [1, 2, 3, 4].map((quarterNumber) =>
-        getFiscalQuarterBoundsFromLabel(`Q${quarterNumber}-${fiscalYear}`),
-    );
-    const quarterSummaryRequest = pool.request()
-        .input('UserID', sql.Int, userId)
-        .input('Today', sql.Date, formatLocalDateKey(new Date()));
-    fiscalQuarters.forEach((quarter, index) => {
-        quarterSummaryRequest
-            .input(`Q${index}Label`, sql.VarChar, quarter.label)
-            .input(`Q${index}Start`, sql.Date, quarter.startKey)
-            .input(`Q${index}End`, sql.Date, quarter.endKey);
-    });
-    const quarterValues = fiscalQuarters
-        .map((_, index) => `(@Q${index}Label, @Q${index}Start, @Q${index}End)`)
-        .join(',\n                ');
-    const quarterSummaryResult = await quarterSummaryRequest.query(`
+  const fiscalQuarters = [1, 2, 3, 4].map((quarterNumber) =>
+    getFiscalQuarterBoundsFromLabel(`Q${quarterNumber}-${fiscalYear}`),
+  );
+  const quarterSummaryRequest = pool
+    .request()
+    .input("UserID", sql.Int, userId)
+    .input("Today", sql.Date, formatLocalDateKey(new Date()));
+  fiscalQuarters.forEach((quarter, index) => {
+    quarterSummaryRequest
+      .input(`Q${index}Label`, sql.VarChar, quarter.label)
+      .input(`Q${index}Start`, sql.Date, quarter.startKey)
+      .input(`Q${index}End`, sql.Date, quarter.endKey);
+  });
+  const quarterValues = fiscalQuarters
+    .map((_, index) => `(@Q${index}Label, @Q${index}Start, @Q${index}End)`)
+    .join(",\n                ");
+  const quarterSummaryResult = await quarterSummaryRequest.query(`
         WITH FiscalQuarters AS (
             SELECT Label, StartDate, EndDate
             FROM (VALUES
@@ -248,7 +253,7 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
             FROM dbo.Goals g
             WHERE g.UserID = @UserID
               AND g.Quarter = q.Label
-              AND ${isAllocatedGoal('g')}
+              AND ${isAllocatedGoal("g")}
         ) own
         OUTER APPLY (
             SELECT SUM(CASE WHEN c.Category = 'Achieved' THEN c.Weightage ELSE 0 END) AS Achieved,
@@ -257,12 +262,12 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
                    SUM(CASE WHEN c.Category = 'OverdueAchieved' THEN c.Weightage ELSE 0 END) AS OverdueAchieved
             FROM dbo.Goals g
             CROSS APPLY (
-                SELECT ${evaluationCategory('g', 'q.StartDate')} AS Category,
+                SELECT ${evaluationCategory("g", "q.StartDate")} AS Category,
                        -- Goal % reduced for late completion (constants/lateCompletion.js).
-                       ${lateAdjustedCreditSql('g')} AS Weightage
+                       ${lateAdjustedCreditSql("g")} AS Weightage
             ) c
             WHERE g.UserID = @UserID
-              AND ${isCompletedWithin('g', 'q.StartDate', 'q.EndDate')}
+              AND ${isCompletedWithin("g", "q.StartDate", "q.EndDate")}
         ) categories
         OUTER APPLY (
             -- Goals pending at the start of this quarter (D = q.StartDate).
@@ -274,11 +279,11 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
                        COALESCE(g.Weightage, 0) AS Weightage
             ) p
             WHERE g.UserID = @UserID
-              AND ${isAllocatedGoal('g')}
+              AND ${isAllocatedGoal("g")}
               AND g.StartDate < q.StartDate
               AND NOT (
                   g.GoalStatus = 'Completed'
-                  AND ${completionMarkedDate('g')} < q.StartDate
+                  AND ${completionMarkedDate("g")} < q.StartDate
               )
         ) pending
         OUTER APPLY (
@@ -286,57 +291,60 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
             FROM dbo.Goals g
             WHERE g.UserID = @UserID
               AND g.Quarter = q.Label
-              AND ${isOverdueGoal('g', '@Today')}
+              AND ${isOverdueGoal("g", "@Today")}
         ) overdue
         ORDER BY q.EndDate
     `);
-    const currentQuarterEnd = getFiscalQuarterBounds().endKey;
-    // TEMPORARY (testing only): EVALUATION_SHOW_FUTURE_QUARTERS=true in .env
-    // treats future quarters as started on this page. Remove after testing.
-    const showFutureQuarters = process.env.EVALUATION_SHOW_FUTURE_QUARTERS === 'true';
-    const round2 = (value) => Math.round(Number(value || 0) * 100) / 100;
+  const currentQuarterEnd = getFiscalQuarterBounds().endKey;
+  // TEMPORARY (testing only): EVALUATION_SHOW_FUTURE_QUARTERS=true in .env
+  // treats future quarters as started on this page. Remove after testing.
+  const showFutureQuarters =
+    process.env.EVALUATION_SHOW_FUTURE_QUARTERS === "true";
+  const round2 = (value) => Math.round(Number(value || 0) * 100) / 100;
 
-    const rawCategoryTotals = [];
-    const quarters = quarterSummaryResult.recordset.map((row) => {
-        // Brought Forward / Overdue Allocated are used only for the Quarter
-        // Score; they are not sent to the client.
-        const { BroughtForwardAllocated, OverdueAllocated, ...displayRow } = row;
-        const bounds = fiscalQuarters.find((quarter) => quarter.label === row.SummaryQuarter);
-        const categoryTotal =
-            Number(row.CategoryAchieved || 0) +
-            Number(row.CategoryBroughtForward || 0) +
-            Number(row.CategoryBroughtForwardOverdue || 0) +
-            Number(row.CategoryOverdueAchieved || 0);
-        rawCategoryTotals.push(categoryTotal);
-        const quarterScore = calculateQuarterScore(
-            Number(row.SummaryAllocated || 0) +
-                Number(BroughtForwardAllocated || 0) +
-                Number(OverdueAllocated || 0),
-            categoryTotal,
-        );
-        return {
-            ...displayRow,
-            Quarter: row.SummaryQuarter.split('-')[0],
-            SummaryAllocated: round2(row.SummaryAllocated),
-            CategoryAchieved: round2(row.CategoryAchieved),
-            CategoryBroughtForward: round2(row.CategoryBroughtForward),
-            CategoryBroughtForwardOverdue: round2(row.CategoryBroughtForwardOverdue),
-            CategoryOverdueAchieved: round2(row.CategoryOverdueAchieved),
-            CategoryTotal: round2(categoryTotal),
-            QuarterScorePercentage: quarterScore,
-            // Kept for Reports & Analytics: same value as the Quarter Score.
-            QuarterCompletionPercentage: quarterScore,
-            isFuture: !showFutureQuarters && bounds.endKey > currentQuarterEnd
-        };
-    });
-
+  const rawCategoryTotals = [];
+  const quarters = quarterSummaryResult.recordset.map((row) => {
+    // Brought Forward / Overdue Allocated are used only for the Quarter
+    // Score; they are not sent to the client.
+    const { BroughtForwardAllocated, OverdueAllocated, ...displayRow } = row;
+    const bounds = fiscalQuarters.find(
+      (quarter) => quarter.label === row.SummaryQuarter,
+    );
+    const categoryTotal =
+      Number(row.CategoryAchieved || 0) +
+      Number(row.CategoryBroughtForward || 0) +
+      Number(row.CategoryBroughtForwardOverdue || 0) +
+      Number(row.CategoryOverdueAchieved || 0);
+    rawCategoryTotals.push(categoryTotal);
+    const quarterScore = calculateQuarterScore(
+      Number(row.SummaryAllocated || 0) +
+        Number(BroughtForwardAllocated || 0) +
+        Number(OverdueAllocated || 0),
+      categoryTotal,
+    );
     return {
-        FiscalYear: fiscalYear,
-        Quarters: quarters,
-        YearScorePercentage: calculateYearScore(rawCategoryTotals),
-        ToDateLabel: getToDateLabel(quarters),
-        LateCompletionRule: LATE_COMPLETION_RULE
+      ...displayRow,
+      Quarter: row.SummaryQuarter.split("-")[0],
+      SummaryAllocated: round2(row.SummaryAllocated),
+      CategoryAchieved: round2(row.CategoryAchieved),
+      CategoryBroughtForward: round2(row.CategoryBroughtForward),
+      CategoryBroughtForwardOverdue: round2(row.CategoryBroughtForwardOverdue),
+      CategoryOverdueAchieved: round2(row.CategoryOverdueAchieved),
+      CategoryTotal: round2(categoryTotal),
+      QuarterScorePercentage: quarterScore,
+      // Kept for Reports & Analytics: same value as the Quarter Score.
+      QuarterCompletionPercentage: quarterScore,
+      isFuture: !showFutureQuarters && bounds.endKey > currentQuarterEnd,
     };
+  });
+
+  return {
+    FiscalYear: fiscalYear,
+    Quarters: quarters,
+    YearScorePercentage: calculateYearScore(rawCategoryTotals),
+    ToDateLabel: getToDateLabel(quarters),
+    LateCompletionRule: LATE_COMPLETION_RULE,
+  };
 };
 
 // Quarter Score % = (Achieved + Brought Forward + Brought Forward Overdue +
@@ -345,9 +353,12 @@ const getYearlyPerformance = async (pool, userId, fiscalYear) => {
 // user marked the goal complete. Not capped. Null (shown as "-", not 0%) when
 // the denominator is 0. Rounded to 2 decimal places.
 const calculateQuarterScore = (denominator, categoryTotal) => {
-    const denominatorValue = Number(denominator || 0);
-    if (denominatorValue <= 0) return null;
-    return Math.round((Number(categoryTotal || 0) / denominatorValue) * 100 * 100) / 100;
+  const denominatorValue = Number(denominator || 0);
+  if (denominatorValue <= 0) return null;
+  return (
+    Math.round((Number(categoryTotal || 0) / denominatorValue) * 100 * 100) /
+    100
+  );
 };
 
 // Year Score % = (Achieved + Brought Forward + Brought Forward Overdue +
@@ -357,20 +368,20 @@ const calculateQuarterScore = (denominator, categoryTotal) => {
 // Takes each quarter's unrounded category total.
 const YEAR_SCORE_DENOMINATOR = 400;
 const calculateYearScore = (categoryTotals) => {
-    const achieved = categoryTotals.reduce(
-        (sum, total) => sum + Number(total || 0),
-        0,
-    );
-    return Math.round((achieved / YEAR_SCORE_DENOMINATOR) * 100 * 100) / 100;
+  const achieved = categoryTotals.reduce(
+    (sum, total) => sum + Number(total || 0),
+    0,
+  );
+  return Math.round((achieved / YEAR_SCORE_DENOMINATOR) * 100 * 100) / 100;
 };
 
 // Which quarters have started, e.g. "Q1–Q3 to date" or "Full year".
 // Started quarters are always a run from Q1, so the last one names the range.
 const getToDateLabel = (quarters) => {
-    const startedCount = quarters.filter((quarter) => !quarter.isFuture).length;
-    if (startedCount === 0) return 'No quarter started';
-    if (startedCount === quarters.length) return 'Full year';
-    return startedCount === 1 ? 'Q1 to date' : `Q1–Q${startedCount} to date`;
+  const startedCount = quarters.filter((quarter) => !quarter.isFuture).length;
+  if (startedCount === 0) return "No quarter started";
+  if (startedCount === quarters.length) return "Full year";
+  return startedCount === 1 ? "Q1 to date" : `Q1–Q${startedCount} to date`;
 };
 
 /**
@@ -379,81 +390,92 @@ const getToDateLabel = (quarters) => {
  * with auth + req/res plumbing.
  */
 const getFinalEvaluation = async (userId, fiscalYear) => {
-    const pool = await poolPromise;
-    const reportYear = parseFiscalYear(fiscalYear);
-    if (reportYear == null) {
-        throw new RangeError('Fiscal year must be a valid four-digit year.');
-    }
+  const pool = await poolPromise;
+  const reportYear = parseFiscalYear(fiscalYear);
+  if (reportYear == null) {
+    throw new RangeError("Fiscal year must be a valid four-digit year.");
+  }
 
-    const userResult = await pool.request()
-        .input('UserID', sql.Int, userId)
-        .query('SELECT UserID, FirstName, LastName, Email FROM dbo.Users WHERE UserID = @UserID');
+  const userResult = await pool
+    .request()
+    .input("UserID", sql.Int, userId)
+    .query(
+      "SELECT UserID, FirstName, LastName, Email FROM dbo.Users WHERE UserID = @UserID",
+    );
 
-    const user = userResult.recordset[0];
-    if (!user) {
-        return null;
-    }
+  const user = userResult.recordset[0];
+  if (!user) {
+    return null;
+  }
 
-    const [goalBreakdown, yearlyPerformance] = await Promise.all([
-        getGoalsWithRatings(pool, userId),
-        getYearlyPerformance(pool, userId, reportYear)
-    ]);
+  const [goalBreakdown, yearlyPerformance] = await Promise.all([
+    getGoalsWithRatings(pool, userId),
+    getYearlyPerformance(pool, userId, reportYear),
+  ]);
 
-    // Only rated goals with a positive weightage contribute a number —
-    // an un-rated goal has no basis for a numeric contribution yet.
-    const ratedGoals = goalBreakdown.filter((g) => g.Rating != null && g.Weightage > 0);
-    const totalWeightage = ratedGoals.reduce((sum, g) => sum + g.Weightage, 0);
-    const weightedSum = ratedGoals.reduce((sum, g) => sum + (g.Rating * g.Weightage), 0);
+  // Only rated goals with a positive weightage contribute a number —
+  // an un-rated goal has no basis for a numeric contribution yet.
+  const ratedGoals = goalBreakdown.filter(
+    (g) => g.Rating != null && g.Weightage > 0,
+  );
+  const totalWeightage = ratedGoals.reduce((sum, g) => sum + g.Weightage, 0);
+  const weightedSum = ratedGoals.reduce(
+    (sum, g) => sum + g.Rating * g.Weightage,
+    0,
+  );
 
-    const weightedScore = totalWeightage > 0
-        ? Math.round((weightedSum / totalWeightage) * 100) / 100
-        : null;
+  const weightedScore =
+    totalWeightage > 0
+      ? Math.round((weightedSum / totalWeightage) * 100) / 100
+      : null;
 
-    const goalsWithContribution = goalBreakdown.map((g) => ({
-        ...g,
-        // Contribution = this goal's share of the weighted average.
-        // Only meaningful for rated goals with weightage; null otherwise.
-        Contribution: (g.Rating != null && g.Weightage > 0 && totalWeightage > 0)
-            ? Math.round(((g.Rating * g.Weightage) / totalWeightage) * 100) / 100
-            : null
-    }));
+  const goalsWithContribution = goalBreakdown.map((g) => ({
+    ...g,
+    // Contribution = this goal's share of the weighted average.
+    // Only meaningful for rated goals with weightage; null otherwise.
+    Contribution:
+      g.Rating != null && g.Weightage > 0 && totalWeightage > 0
+        ? Math.round(((g.Rating * g.Weightage) / totalWeightage) * 100) / 100
+        : null,
+  }));
 
-    // Overall feedback = every goal's reviewer comment, labeled by goal so
-    // it stays traceable to which goal each note is about.
-    const feedbackParts = goalsWithContribution
-        .filter((g) => g.Feedback && g.Feedback.trim() !== '')
-        .map((g) => `${g.GoalTitle}: ${g.Feedback.trim()}`);
+  // Overall feedback = every goal's reviewer comment, labeled by goal so
+  // it stays traceable to which goal each note is about.
+  const feedbackParts = goalsWithContribution
+    .filter((g) => g.Feedback && g.Feedback.trim() !== "")
+    .map((g) => `${g.GoalTitle}: ${g.Feedback.trim()}`);
 
-    const overallFeedback = feedbackParts.length > 0
-        ? feedbackParts.join(' | ')
-        : 'No reviewer feedback recorded yet.';
+  const overallFeedback =
+    feedbackParts.length > 0
+      ? feedbackParts.join(" | ")
+      : "No reviewer feedback recorded yet.";
 
-    // Goal Completion Status — Draft goals aren't "in the plan" yet, so
-    // they're excluded from this rollup (but still shown in the breakdown).
-    const nonDraftGoals = goalBreakdown.filter((g) => g.GoalStatus !== 'Draft');
+  // Goal Completion Status — Draft goals aren't "in the plan" yet, so
+  // they're excluded from this rollup (but still shown in the breakdown).
+  const nonDraftGoals = goalBreakdown.filter((g) => g.GoalStatus !== "Draft");
 
-    let goalCompletionStatus;
-    if (goalBreakdown.length === 0 || nonDraftGoals.length === 0) {
-        goalCompletionStatus = 'Not Started';
-    } else if (nonDraftGoals.every((g) => g.GoalStatus === 'Completed')) {
-        goalCompletionStatus = 'Completed';
-    } else {
-        goalCompletionStatus = 'In Progress';
-    }
+  let goalCompletionStatus;
+  if (goalBreakdown.length === 0 || nonDraftGoals.length === 0) {
+    goalCompletionStatus = "Not Started";
+  } else if (nonDraftGoals.every((g) => g.GoalStatus === "Completed")) {
+    goalCompletionStatus = "Completed";
+  } else {
+    goalCompletionStatus = "In Progress";
+  }
 
-    return {
-        User: {
-            UserID: user.UserID,
-            FirstName: user.FirstName,
-            LastName: user.LastName,
-            Email: user.Email
-        },
-        Goals: goalsWithContribution,
-        WeightedScore: weightedScore,
-        OverallFeedback: overallFeedback,
-        GoalCompletionStatus: goalCompletionStatus,
-        YearlyPerformance: yearlyPerformance
-    };
+  return {
+    User: {
+      UserID: user.UserID,
+      FirstName: user.FirstName,
+      LastName: user.LastName,
+      Email: user.Email,
+    },
+    Goals: goalsWithContribution,
+    WeightedScore: weightedScore,
+    OverallFeedback: overallFeedback,
+    GoalCompletionStatus: goalCompletionStatus,
+    YearlyPerformance: yearlyPerformance,
+  };
 };
 
 /**
@@ -462,124 +484,136 @@ const getFinalEvaluation = async (userId, fiscalYear) => {
  * employee may view (not the employee themselves). Does NOT notify anyone.
  */
 const viewFinalEvaluation = async (req, res) => {
-    try {
-        const targetUserId = Number(req.params.userId);
-        const requesterId = req.user?.UserID || req.user?.userId;
-        const fiscalYear = parseFiscalYear(req.query.fiscalYear);
-        if (fiscalYear == null) {
-            return res.status(400).json({
-                success: false,
-                message: 'Fiscal year must be a valid four-digit year.'
-            });
-        }
-
-        const pool = await poolPromise;
-
-        // Final Evaluation is for the employee's Manager/HOD and CFO only;
-        // employees cannot view their own.
-        const allowed = Number(requesterId) !== targetUserId &&
-            await canAccessEvaluation(pool, requesterId, targetUserId);
-        if (!allowed) {
-            return res.status(403).json({
-                success: false,
-                message: 'You are not authorized to view this evaluation.'
-            });
-        }
-
-        const evaluation = await getFinalEvaluation(targetUserId, fiscalYear);
-        if (!evaluation) {
-            return res.status(404).json({ success: false, message: 'User not found.' });
-        }
-
-        return res.status(200).json({ success: true, data: evaluation });
-
-    } catch (error) {
-        console.error('View Final Evaluation Error:', error);
-        return res.status(500).json({
-            success: false,
-            message: 'Internal server error while fetching final evaluation.',
-            errors: error.message
-        });
+  try {
+    const targetUserId = Number(req.params.userId);
+    const requesterId = req.user?.UserID || req.user?.userId;
+    const fiscalYear = parseFiscalYear(req.query.fiscalYear);
+    if (fiscalYear == null) {
+      return res.status(400).json({
+        success: false,
+        message: "Fiscal year must be a valid four-digit year.",
+      });
     }
+
+    const pool = await poolPromise;
+
+    // Final Evaluation is for the employee's Manager/HOD and CFO only;
+    // employees cannot view their own.
+    const allowed =
+      Number(requesterId) !== targetUserId &&
+      (await canAccessEvaluation(pool, requesterId, targetUserId));
+    if (!allowed) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to view this evaluation.",
+      });
+    }
+
+    const evaluation = await getFinalEvaluation(targetUserId, fiscalYear);
+    if (!evaluation) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found." });
+    }
+
+    return res.status(200).json({ success: true, data: evaluation });
+  } catch (error) {
+    console.error("View Final Evaluation Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error while fetching final evaluation.",
+      errors: error.message,
+    });
+  }
 };
 
 const finalizeFinalEvaluation = async (req, res) => {
-    try {
-        const targetUserId = Number(req.params.userId);
-        const requesterId = req.user?.UserID || req.user?.userId;
-        const fiscalYear = parseFiscalYear(req.body?.fiscalYear);
-        if (fiscalYear == null) {
-            return res.status(400).json({
-                success: false,
-                message: 'Fiscal year must be a valid four-digit year.'
-            });
-        }
-
-        const pool = await poolPromise;
-
-        const hierarchyResult = await pool.request()
-            .input('UserID', sql.Int, targetUserId)
-            .query('SELECT ReportingManagerID, HODID, BusinessHeadID FROM dbo.Users WHERE UserID = @UserID');
-
-        const target = hierarchyResult.recordset[0];
-        if (!target) {
-            return res.status(404).json({ success: false, message: 'User not found.' });
-        }
-
-        // Nobody can finalize (or see) their own evaluation.
-        const isAuthorized =
-            Number(requesterId) !== targetUserId && (
-            target.HODID === requesterId ||
-            target.ReportingManagerID === requesterId ||
-            target.BusinessHeadID === requesterId);
-
-        if (!isAuthorized) {
-            return res.status(403).json({
-                success: false,
-                message: "Only this employee's HOD, reporting manager, or Business Head can finalize their evaluation."
-            });
-        }
-
-        const evaluation = await getFinalEvaluation(targetUserId, fiscalYear);
-        if (!evaluation) {
-            return res.status(404).json({ success: false, message: 'User not found.' });
-        }
-
-        try {
-            await notifyUser(pool, {
-                userId: targetUserId,
-                title: 'Final Evaluation Available',
-                message: `Your final evaluation for FY${evaluation.YearlyPerformance.FiscalYear} has been generated. Weighted Score: ${evaluation.WeightedScore ?? 'N/A'}.`,
-                type: 'FINAL_EVALUATION_GENERATED',
-                referenceId: targetUserId,
-                referenceType: 'Evaluation',
-                createdBy: requesterId,
-            });
-        } catch (notifyErr) {
-            console.error(`[NOTIF FAILED] finalizeFinalEvaluation notify step. targetUserId=${targetUserId}:`, notifyErr);
-        }
-
-        return res.status(200).json({
-            success: true,
-            message: 'Final evaluation generated and employee notified.',
-            data: evaluation
-        });
-
-    } catch (error) {
-        console.error('Finalize Final Evaluation Error:', error);
-        return res.status(500).json({
-            success: false,
-            message: 'Internal server error while finalizing evaluation.',
-            errors: error.message
-        });
+  try {
+    const targetUserId = Number(req.params.userId);
+    const requesterId = req.user?.UserID || req.user?.userId;
+    const fiscalYear = parseFiscalYear(req.body?.fiscalYear);
+    if (fiscalYear == null) {
+      return res.status(400).json({
+        success: false,
+        message: "Fiscal year must be a valid four-digit year.",
+      });
     }
+
+    const pool = await poolPromise;
+
+    const hierarchyResult = await pool
+      .request()
+      .input("UserID", sql.Int, targetUserId)
+      .query(
+        "SELECT ReportingManagerID, HODID, BusinessHeadID FROM dbo.Users WHERE UserID = @UserID",
+      );
+
+    const target = hierarchyResult.recordset[0];
+    if (!target) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found." });
+    }
+
+    // Nobody can finalize (or see) their own evaluation.
+    const isAuthorized =
+      Number(requesterId) !== targetUserId &&
+      (target.HODID === requesterId ||
+        target.ReportingManagerID === requesterId ||
+        target.BusinessHeadID === requesterId);
+
+    if (!isAuthorized) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Only this employee's HOD, reporting manager, or Business Head can finalize their evaluation.",
+      });
+    }
+
+    const evaluation = await getFinalEvaluation(targetUserId, fiscalYear);
+    if (!evaluation) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found." });
+    }
+
+    try {
+      await notifyUser(pool, {
+        userId: targetUserId,
+        title: "Final Evaluation Available",
+        message: `Your final evaluation for FY${evaluation.YearlyPerformance.FiscalYear} has been generated. Weighted Score: ${evaluation.WeightedScore ?? "N/A"}.`,
+        type: "FINAL_EVALUATION_GENERATED",
+        referenceId: targetUserId,
+        referenceType: "Evaluation",
+        createdBy: requesterId,
+      });
+    } catch (notifyErr) {
+      console.error(
+        `[NOTIF FAILED] finalizeFinalEvaluation notify step. targetUserId=${targetUserId}:`,
+        notifyErr,
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Final evaluation generated and employee notified.",
+      data: evaluation,
+    });
+  } catch (error) {
+    console.error("Finalize Final Evaluation Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error while finalizing evaluation.",
+      errors: error.message,
+    });
+  }
 };
 
 module.exports = {
-    parseFiscalYear,
-    getYearlyPerformance,
-    getFinalEvaluation,
-    viewFinalEvaluation,
-    finalizeFinalEvaluation,
-    canAccessEvaluation
+  parseFiscalYear,
+  getYearlyPerformance,
+  getFinalEvaluation,
+  viewFinalEvaluation,
+  finalizeFinalEvaluation,
+  canAccessEvaluation,
 };

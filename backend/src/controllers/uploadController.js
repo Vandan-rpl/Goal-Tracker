@@ -8,7 +8,12 @@ const handleBulkUpload = async (req, res) => {
   try {
     // Ensure file middleware initialized properly
     if (!req.file) {
-      return res.status(400).json({ success: false, message: "Please upload an Excel file (.xlsx)." });
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "Please upload an Excel file (.xlsx).",
+        });
     }
 
     // Hand off processing to service layer
@@ -30,5 +35,5 @@ const handleBulkUpload = async (req, res) => {
 };
 
 module.exports = {
-  handleBulkUpload
+  handleBulkUpload,
 };

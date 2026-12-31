@@ -50,7 +50,11 @@ const submitQuarterlyUpdate = async (req, res) => {
 
   // Sub-goal status is changed only through the goal's sub-goal endpoints,
   // so ticking the last sub-goal always submits the goal for completion.
-  if (Array.isArray(subGoalUpdates) ? subGoalUpdates.length > 0 : subGoalUpdates != null) {
+  if (
+    Array.isArray(subGoalUpdates)
+      ? subGoalUpdates.length > 0
+      : subGoalUpdates != null
+  ) {
     return res.status(400).json({
       success: false,
       message:
@@ -78,9 +82,7 @@ const submitQuarterlyUpdate = async (req, res) => {
     }
 
     if (
-      !["Approved", "Running"].includes(
-        String(goal.GoalStatus || "").trim(),
-      )
+      !["Approved", "Running"].includes(String(goal.GoalStatus || "").trim())
     ) {
       return res.status(403).json({
         success: false,
@@ -301,7 +303,9 @@ const getQuarterlyUpdates = async (req, res) => {
 
     // Match the goal-view hierarchy: the owner and their direct approvers can
     // view progress. CFOs and admins can view it as part of their oversight.
-    const requesterRole = String(req.user?.role || req.user?.Role || "").toLowerCase();
+    const requesterRole = String(
+      req.user?.role || req.user?.Role || "",
+    ).toLowerCase();
     const requesterId = Number(userId);
     const isAuthorized =
       Number(goal.OwnerID) === requesterId ||

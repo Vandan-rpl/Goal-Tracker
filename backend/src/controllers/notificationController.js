@@ -5,27 +5,23 @@ const notificationService = require("../services/notificationService");
  * GET /api/v1/notifications
  */
 exports.getNotifications = async (req, res) => {
-    try {
+  try {
+    const userId = req.user.userId;
 
-        const userId = req.user.userId;
+    const notifications = await notificationService.getNotifications(userId);
 
-        const notifications = await notificationService.getNotifications(userId);
-
-        return res.status(200).json({
-            success: true,
-            message: "Notifications fetched successfully.",
-            data: notifications
-        });
-
-    } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to fetch notifications.",
-            error: error.message
-        });
-
-    }
+    return res.status(200).json({
+      success: true,
+      message: "Notifications fetched successfully.",
+      data: notifications,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch notifications.",
+      error: error.message,
+    });
+  }
 };
 
 /**
@@ -33,29 +29,23 @@ exports.getNotifications = async (req, res) => {
  * GET /api/v1/notifications/count
  */
 exports.getNotificationCount = async (req, res) => {
+  try {
+    const userId = req.user.userId;
 
-    try {
+    const count = await notificationService.getNotificationCount(userId);
 
-        const userId = req.user.userId;
-
-        const count = await notificationService.getNotificationCount(userId);
-
-        return res.status(200).json({
-            success: true,
-            message: "Notification count fetched successfully.",
-            data: count
-        });
-
-    } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to fetch notification count.",
-            error: error.message
-        });
-
-    }
-
+    return res.status(200).json({
+      success: true,
+      message: "Notification count fetched successfully.",
+      data: count,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch notification count.",
+      error: error.message,
+    });
+  }
 };
 
 /**
@@ -63,33 +53,24 @@ exports.getNotificationCount = async (req, res) => {
  * PUT /api/v1/notifications/:notificationId/read
  */
 exports.markAsRead = async (req, res) => {
+  try {
+    const { notificationId } = req.params;
+    const userId = req.user.userId;
 
-    try {
+    const result = await notificationService.markAsRead(notificationId, userId);
 
-        const { notificationId } = req.params;
-        const userId = req.user.userId;
-
-        const result = await notificationService.markAsRead(
-            notificationId,
-            userId
-        );
-
-        return res.status(200).json({
-            success: true,
-            message: "Notification marked as read successfully.",
-            data: result
-        });
-
-    } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to mark notification as read.",
-            error: error.message
-        });
-
-    }
-
+    return res.status(200).json({
+      success: true,
+      message: "Notification marked as read successfully.",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to mark notification as read.",
+      error: error.message,
+    });
+  }
 };
 
 /**
@@ -97,29 +78,23 @@ exports.markAsRead = async (req, res) => {
  * PUT /api/v1/notifications/read-all
  */
 exports.markAllAsRead = async (req, res) => {
+  try {
+    const userId = req.user.userId;
 
-    try {
+    const result = await notificationService.markAllAsRead(userId);
 
-        const userId = req.user.userId;
-
-        const result = await notificationService.markAllAsRead(userId);
-
-        return res.status(200).json({
-            success: true,
-            message: "All notifications marked as read successfully.",
-            data: result
-        });
-
-    } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to mark all notifications as read.",
-            error: error.message
-        });
-
-    }
-
+    return res.status(200).json({
+      success: true,
+      message: "All notifications marked as read successfully.",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to mark all notifications as read.",
+      error: error.message,
+    });
+  }
 };
 
 /**
@@ -127,33 +102,27 @@ exports.markAllAsRead = async (req, res) => {
  * DELETE /api/v1/notifications/:notificationId
  */
 exports.deleteNotification = async (req, res) => {
+  try {
+    const { notificationId } = req.params;
+    const userId = req.user.userId;
 
-    try {
+    const result = await notificationService.deleteNotification(
+      notificationId,
+      userId,
+    );
 
-        const { notificationId } = req.params;
-        const userId = req.user.userId;
-
-        const result = await notificationService.deleteNotification(
-            notificationId,
-            userId
-        );
-
-        return res.status(200).json({
-            success: true,
-            message: "Notification deleted successfully.",
-            data: result
-        });
-
-    } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to delete notification.",
-            error: error.message
-        });
-
-    }
-
+    return res.status(200).json({
+      success: true,
+      message: "Notification deleted successfully.",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to delete notification.",
+      error: error.message,
+    });
+  }
 };
 
 /**
@@ -161,27 +130,21 @@ exports.deleteNotification = async (req, res) => {
  * DELETE /api/v1/notifications
  */
 exports.deleteAllNotifications = async (req, res) => {
+  try {
+    const userId = req.user.userId;
 
-    try {
+    const result = await notificationService.deleteAllNotifications(userId);
 
-        const userId = req.user.userId;
-
-        const result = await notificationService.deleteAllNotifications(userId);
-
-        return res.status(200).json({
-            success: true,
-            message: "All notifications deleted successfully.",
-            data: result
-        });
-
-    } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to delete all notifications.",
-            error: error.message
-        });
-
-    }
-
+    return res.status(200).json({
+      success: true,
+      message: "All notifications deleted successfully.",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to delete all notifications.",
+      error: error.message,
+    });
+  }
 };

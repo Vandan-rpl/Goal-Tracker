@@ -4,7 +4,10 @@ const jointAccountabilityModel = require("../models/jointAccountabilityModel");
 const goalModel = require("../models/goalModel");
 const { notifyUser } = require("../services/notifyService");
 const { sendGoalMail } = require("../services/goalMailService");
-const { GoalMailEvent, getGoalStatusLabel } = require("../constants/goalConstants");
+const {
+  GoalMailEvent,
+  getGoalStatusLabel,
+} = require("../constants/goalConstants");
 const { validateSmartGoal } = require("../utils/smartGoalValidator");
 const {
   GoalImportError,
@@ -138,8 +141,7 @@ const getGoalWeightageError = (weightage) => {
     !Number.isFinite(numericWeightage) ||
     numericWeightage < MIN_GOAL_WEIGHTAGE ||
     numericWeightage > MAX_GOAL_WEIGHTAGE ||
-    Math.abs(numericWeightage * 100 - Math.round(numericWeightage * 100)) >
-      1e-8
+    Math.abs(numericWeightage * 100 - Math.round(numericWeightage * 100)) > 1e-8
   ) {
     return `Each goal must have a weightage from ${MIN_GOAL_WEIGHTAGE}% to ${MAX_GOAL_WEIGHTAGE}%, with no more than two decimal places.`;
   }
@@ -199,13 +201,10 @@ const buildGoalDiff = (oldRow, newValuesMap) => {
 
 const hasJointAssignment = async (goalId, userId, transaction) => {
   const pool = transaction ? null : await poolPromise;
-  const request = transaction
-    ? new sql.Request(transaction)
-    : pool.request();
+  const request = transaction ? new sql.Request(transaction) : pool.request();
   const result = await request
     .input("GoalID", sql.BigInt, goalId)
-    .input("UserID", sql.Int, userId)
-    .query(`
+    .input("UserID", sql.Int, userId).query(`
       SELECT TOP 1 1 AS IsAssigned
       FROM dbo.GoalJointAccountability ja
       JOIN dbo.Goals g ON g.GoalID = ja.GoalID
@@ -247,7 +246,7 @@ const TRACKED_GOAL_FIELDS = [
   "CrossFunctionalGoal",
   "GoalCategory",
 ];
- 
+
 // Parse a JSON diff string and keep only tracked fields.
 // Returns null for plain-text values (e.g. "Approved"), which are status
 // events rather than content changes.
@@ -284,20 +283,20 @@ const logGoalHistory = async (
       const changedFields = [
         ...new Set([...Object.keys(oldTracked), ...Object.keys(newTracked)]),
       ];
- 
+
       // Status-only events (approve, reject, review, resubmit) are not logged
       if (changedFields.length === 0) return;
- 
+
       oldValue = JSON.stringify(oldTracked);
       newValue = JSON.stringify(newTracked);
- 
+
       // Rebuild the auto-generated remark so it no longer lists GoalStatus;
       // keep any custom remark a caller passed in
       if (!remarks || remarks.startsWith("Updated:")) {
         remarks = `Updated: ${changedFields.join(", ")}`;
       }
     }
- 
+
     const req = new sql.Request(transaction);
     await req
       .input("GoalID", sql.BigInt, goalId)
@@ -425,8 +424,11 @@ const notifyJointAccountabilityUsers = async (goalId, actorUserId) => {
     const result = await pool
       .request()
       .input("GoalID", sql.Int, Number(goalId))
-      .input("NotificationType", sql.NVarChar(50), JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE)
-      .query(`
+      .input(
+        "NotificationType",
+        sql.NVarChar(50),
+        JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE,
+      ).query(`
         SELECT ja.UserID, ja.SubGoalID, sg.SubGoalNo, sg.SubGoalTitle,
                g.GoalTitle,
                CONCAT(owner.FirstName, ' ', owner.LastName) AS OwnerName
@@ -516,7 +518,10 @@ const getEmployeeDashboardSummary = (goals, now = new Date()) => {
   };
   const dayDifference = (date) =>
     Math.round((date.getTime() - today.getTime()) / 86400000);
-  const statusOf = (goal) => String(goal.GoalStatus || "").trim().toLowerCase();
+  const statusOf = (goal) =>
+    String(goal.GoalStatus || "")
+      .trim()
+      .toLowerCase();
 
   const currentQuarter = getFiscalQuarter(now);
   const currentQuarterGoals = goals.filter(
@@ -592,9 +597,7 @@ const getEmployeeDashboardSummary = (goals, now = new Date()) => {
     const allocated = quarterGoals.filter(
       (goal) => !["rejected", "cancelled"].includes(statusOf(goal)),
     );
-    const allocatedIds = new Set(
-      allocated.map((goal) => String(goal.GoalID)),
-    );
+    const allocatedIds = new Set(allocated.map((goal) => String(goal.GoalID)));
     const performance = calculateQuarterAllocationAndAchievement(
       quarterProgressGoals.filter((goal) =>
         allocatedIds.has(String(goal.GoalID)),
@@ -852,7 +855,9 @@ const getMyQuarterSummary = async (req, res) => {
             overdueCount: row.OverdueCount,
             overdueWeightage: roundPercent(row.OverdueWeightage),
             overdueAchieved: roundPercent(row.OverdueAchieved),
-            broughtForwardOverdueAchieved: roundPercent(row.BroughtForwardOverdueAchieved),
+            broughtForwardOverdueAchieved: roundPercent(
+              row.BroughtForwardOverdueAchieved,
+            ),
           };
         }),
       },
@@ -890,10 +895,15 @@ const getQuarterGoalDetails = async (req, res) => {
   if (!quarterBounds) {
     return res
       .status(400)
-      .json({ success: false, message: "A valid quarter such as Q3-2027 is required." });
+      .json({
+        success: false,
+        message: "A valid quarter such as Q3-2027 is required.",
+      });
   }
   if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
-    return res.status(400).json({ success: false, message: "Invalid employee." });
+    return res
+      .status(400)
+      .json({ success: false, message: "Invalid employee." });
   }
 
   try {
@@ -914,8 +924,7 @@ const getQuarterGoalDetails = async (req, res) => {
       .input("Quarter", sql.VarChar, quarterBounds.label)
       .input("QStart", sql.Date, quarterBounds.startKey)
       .input("QEnd", sql.Date, quarterBounds.endKey)
-      .input("Today", sql.Date, formatLocalDateKey(new Date()))
-      .query(`
+      .input("Today", sql.Date, formatLocalDateKey(new Date())).query(`
         SELECT g.GoalID, g.GoalNumber, g.GoalTitle, g.Weightage,
                g.AchievedWeightage, g.Timeline, g.GoalStatus,
                g.CompletedDate, g.CompletionRemark, g.Quarter,
@@ -948,7 +957,9 @@ const getQuarterGoalDetails = async (req, res) => {
 
     const roundPercent = (value) => Math.round(Number(value || 0) * 100) / 100;
     const sumBy = (rows, pick) =>
-      roundPercent(rows.reduce((total, row) => total + Number(pick(row) || 0), 0));
+      roundPercent(
+        rows.reduce((total, row) => total + Number(pick(row) || 0), 0),
+      );
 
     const toGoal = (row) => {
       const timelineKey = toDateKey(row.Timeline);
@@ -993,8 +1004,7 @@ const getQuarterGoalDetails = async (req, res) => {
         .input("Quarter", sql.VarChar, quarterBounds.label)
         .input("QStart", sql.Date, quarterBounds.startKey)
         .input("QEnd", sql.Date, quarterBounds.endKey)
-        .input("Today", sql.Date, formatLocalDateKey(new Date()))
-        .query(`
+        .input("Today", sql.Date, formatLocalDateKey(new Date())).query(`
           SELECT g.GoalID, g.GoalNumber, g.GoalTitle, g.Weightage,
                  g.AchievedWeightage, g.Timeline, g.GoalStatus,
                  g.CompletedDate, g.CompletionRemark, g.Quarter,
@@ -1038,8 +1048,7 @@ const getQuarterGoalDetails = async (req, res) => {
         .request()
         .input("UserID", sql.Int, targetUserId)
         .input("QStart", sql.Date, quarterBounds.startKey)
-        .input("QEnd", sql.Date, quarterBounds.endKey)
-        .query(`
+        .input("QEnd", sql.Date, quarterBounds.endKey).query(`
           SELECT g.GoalID, g.GoalNumber, g.GoalTitle, g.Weightage,
                  g.AchievedWeightage, g.Timeline, g.GoalStatus,
                  g.CompletedDate, g.CompletionRemark, g.Quarter,
@@ -1075,12 +1084,18 @@ const getQuarterGoalDetails = async (req, res) => {
           (row) => row.CarriedInCategory === category,
         );
       const totals = {
-        BroughtForwardTotal: sumBy(carriedInRows("BroughtForward"), (row) => row.Weightage),
+        BroughtForwardTotal: sumBy(
+          carriedInRows("BroughtForward"),
+          (row) => row.Weightage,
+        ),
         BroughtForwardOverdueTotal: sumBy(
           carriedInRows("BroughtForwardOverdue"),
           (row) => row.Weightage,
         ),
-        OverdueAchievedTotal: sumBy(carriedInRows("OverdueAchieved"), (row) => row.Weightage),
+        OverdueAchievedTotal: sumBy(
+          carriedInRows("OverdueAchieved"),
+          (row) => row.Weightage,
+        ),
       };
       // Still pending in this quarter (not completed within it).
       const pendingCarriedIn = (category) =>
@@ -1110,7 +1125,10 @@ const getQuarterGoalDetails = async (req, res) => {
       };
       evaluation = {
         achieved: categoryOf("Achieved"),
-        broughtForward: categoryOf("BroughtForward", totals.BroughtForwardTotal),
+        broughtForward: categoryOf(
+          "BroughtForward",
+          totals.BroughtForwardTotal,
+        ),
         broughtForwardOverdue: categoryOf(
           "BroughtForwardOverdue",
           totals.BroughtForwardOverdueTotal,
@@ -1136,7 +1154,9 @@ const getQuarterGoalDetails = async (req, res) => {
           goals: ownRows.map(toGoal),
           allocated: sumBy(ownRows, (row) => row.Weightage),
           achieved: sumBy(ownRows, (row) => row.OwnAchievedWeightage),
-          completedCount: ownRows.filter((row) => row.GoalStatus === "Completed").length,
+          completedCount: ownRows.filter(
+            (row) => row.GoalStatus === "Completed",
+          ).length,
         },
         overdue: {
           goals: overdueRows.map(toGoal),
@@ -1345,9 +1365,7 @@ const getGoalById = async (req, res) => {
   try {
     const pool = await poolPromise;
 
-    const goalResult = await pool
-      .request()
-      .input("GoalID", sql.BigInt, id)
+    const goalResult = await pool.request().input("GoalID", sql.BigInt, id)
       .query(`
         SELECT TOP 1 g.*, owner.FirstName AS OwnerFirstName,
           owner.LastName AS OwnerLastName
@@ -1446,9 +1464,7 @@ const getGoalById = async (req, res) => {
       );
 
     // Manager/HOD and CFO/Business Head reviews, oldest first.
-    const reviewsResult = await pool
-      .request()
-      .input("GoalID", sql.BigInt, id)
+    const reviewsResult = await pool.request().input("GoalID", sql.BigInt, id)
       .query(`
         SELECT r.ReviewerType, r.Quarter, r.Rating, r.Comments, r.ReviewedBy,
                r.ReviewedDate, u.FirstName, u.LastName, u.Role
@@ -1469,7 +1485,8 @@ const getGoalById = async (req, res) => {
     const reviews = reviewsResult.recordset;
 
     const canApproveOrReject =
-      (!isJointParticipant || Number(requesterUserId) === Number(goal.UserID)) &&
+      (!isJointParticipant ||
+        Number(requesterUserId) === Number(goal.UserID)) &&
       (requesterRole === "CFO" ||
         requesterRole === "ADMIN" ||
         (await canApproveOrRejectGoal(requesterUserId, goal.UserID)));
@@ -1578,7 +1595,11 @@ const getSubGoalWeightageError = (titledSubGoals, goalWeightage) => {
   let totalHundredths = 0;
   for (const subGoal of titledSubGoals) {
     const weightage = Number(subGoal?.Weightage);
-    if (!Number.isFinite(weightage) || weightage <= 0 || weightage > maxWeightage) {
+    if (
+      !Number.isFinite(weightage) ||
+      weightage <= 0 ||
+      weightage > maxWeightage
+    ) {
       return `Each sub-goal needs a weightage greater than 0% and up to ${maxWeightage.toFixed(2)}%.`;
     }
     const hundredths = weightage * 100;
@@ -1588,7 +1609,8 @@ const getSubGoalWeightageError = (titledSubGoals, goalWeightage) => {
     totalHundredths += Math.round(hundredths);
   }
 
-  if (goalHundredths === null || totalHundredths === goalHundredths) return null;
+  if (goalHundredths === null || totalHundredths === goalHundredths)
+    return null;
   return `Sub-goal weightages must add up to exactly the goal weightage of ${(goalHundredths / 100).toFixed(2)}% (currently ${(totalHundredths / 100).toFixed(2)}%).`;
 };
 
@@ -1636,7 +1658,9 @@ const replaceSubGoals = async (transaction, goalId, validSubGoals) => {
     .input("GoalID", sql.BigInt, goalId)
     .query("SELECT SubGoalID FROM dbo.GoalSubGoals WHERE GoalID = @GoalID");
   const existingIds = new Set(
-    existingSubGoalsResult.recordset.map((subGoal) => String(subGoal.SubGoalID)),
+    existingSubGoalsResult.recordset.map((subGoal) =>
+      String(subGoal.SubGoalID),
+    ),
   );
   const keptIds = new Set();
   const subGoalIds = [];
@@ -1652,7 +1676,11 @@ const replaceSubGoals = async (transaction, goalId, validSubGoals) => {
         .input("SubGoalID", sql.BigInt, Number(subGoalId))
         .input("SubGoalNo", sql.Int, i + 1)
         .input("SubGoalTitle", sql.NVarChar, sub.SubGoalTitle.trim())
-        .input("SubGoalDescription", sql.NVarChar, sub.SubGoalDescription || null)
+        .input(
+          "SubGoalDescription",
+          sql.NVarChar,
+          sub.SubGoalDescription || null,
+        )
         .input("Weightage", sql.Decimal(5, 2), Number(sub.Weightage)).query(`
           UPDATE dbo.GoalSubGoals
           SET SubGoalNo = @SubGoalNo, SubGoalTitle = @SubGoalTitle,
@@ -1702,7 +1730,10 @@ const getSelectedJointRows = (jointAccountabilities) =>
     .map((item) => {
       const rawNo = item.SubGoalNo;
       const subGoalNo =
-        rawNo === null || rawNo === undefined || rawNo === "" || Number(rawNo) === 0
+        rawNo === null ||
+        rawNo === undefined ||
+        rawNo === "" ||
+        Number(rawNo) === 0
           ? null
           : Number(rawNo);
       return { ...item, UserID: Number(item.UserID), SubGoalNo: subGoalNo };
@@ -1781,7 +1812,11 @@ const insertGoalRow = async (transaction, goal) => {
     .input("GoalTitle", sql.NVarChar, goal.GoalTitle)
     .input("GoalDescription", sql.NVarChar, goal.GoalDescription || null)
     .input("Measurability", sql.NVarChar, goal.Measurability || null)
-    .input("JointAccountability", sql.NVarChar, goal.JointAccountability || null)
+    .input(
+      "JointAccountability",
+      sql.NVarChar,
+      goal.JointAccountability || null,
+    )
     .input("Weightage", sql.Decimal(5, 2), goal.Weightage)
     .input("Priority", sql.VarChar, goal.Priority)
     .input("StartDate", sql.Date, goal.StartDate)
@@ -1821,8 +1856,7 @@ const FULL_ALLOCATION_HUNDREDTHS = 10000;
 const toWeightageHundredths = (weightage) =>
   Math.round(Number(weightage || 0) * 100);
 
-const formatWeightageHundredths = (hundredths) =>
-  (hundredths / 100).toFixed(2);
+const formatWeightageHundredths = (hundredths) => (hundredths / 100).toFixed(2);
 
 // Locks and returns all of a user's goals in a quarter, so allocation
 // checks and the writes that follow see a stable set.
@@ -1895,7 +1929,9 @@ const resolveGoalEntryQuarter = (requestedQuarter) => {
 // their quarter has started or ended, so their End Date is measured from
 // the Start Date instead of the creation date.
 const getTimeBoundBaseline = (quarterLabel, startDateKey, createdDate) =>
-  startDateKey && isGoLiveOpenQuarter(quarterLabel) ? startDateKey : createdDate;
+  startDateKey && isGoLiveOpenQuarter(quarterLabel)
+    ? startDateKey
+    : createdDate;
 
 // Goal-level completion used by the review window. Sub-goals do not drive
 // it; a goal counts as 100% only once its completion has been approved.
@@ -1924,7 +1960,9 @@ const getGoalDateErrors = (startKey, timelineKey, bounds) => {
 const isGoalReviewWindowOpen = (goal) => {
   if (!goal) return false;
 
-  const completion = Number(goal.CompletionPercentage ?? goal.CompletionPct ?? 0);
+  const completion = Number(
+    goal.CompletionPercentage ?? goal.CompletionPct ?? 0,
+  );
   if (Number.isFinite(completion) && completion >= 100) {
     return true;
   }
@@ -2003,10 +2041,8 @@ const createGoal = async (req, res) => {
       errors: dateErrors,
     });
   }
-  const {
-    label: goalQuarter,
-    endKey: goalQuarterEndDate,
-  } = getFiscalQuarterBounds(startDateKey);
+  const { label: goalQuarter, endKey: goalQuarterEndDate } =
+    getFiscalQuarterBounds(startDateKey);
 
   const goalWeightageError = getGoalWeightageError(Weightage);
   if (goalWeightageError) {
@@ -2055,7 +2091,11 @@ const createGoal = async (req, res) => {
         Weightage,
         GoalCategory,
         Timeline: timelineKey,
-        CreatedDate: getTimeBoundBaseline(goalQuarter, startDateKey, new Date()),
+        CreatedDate: getTimeBoundBaseline(
+          goalQuarter,
+          startDateKey,
+          new Date(),
+        ),
       },
       { pool, userId },
     );
@@ -2088,10 +2128,7 @@ const createGoal = async (req, res) => {
       userId,
       goalQuarter,
     );
-    const allocationError = getQuarterAllocationError(
-      allocation,
-      Weightage,
-    );
+    const allocationError = getQuarterAllocationError(allocation, Weightage);
     if (allocationError) {
       await transaction.rollback();
       return res.status(400).json({
@@ -2452,9 +2489,7 @@ const updateGoal = async (req, res) => {
         ? GoalDescription
         : existingGoal.GoalDescription;
     const finalMeasurability =
-      Measurability !== undefined
-        ? Measurability
-        : existingGoal.Measurability;
+      Measurability !== undefined ? Measurability : existingGoal.Measurability;
     const finalWeightage = Weightage;
     const finalPriority = Priority;
     const finalValidation = canEditAllFields
@@ -2595,7 +2630,11 @@ const updateGoal = async (req, res) => {
     updateRequest.input("GoalNumber", sql.Int, finalGoalNumber);
     updateRequest.input("GoalTitle", sql.NVarChar, finalGoalTitle);
     updateRequest.input("GoalDescription", sql.NVarChar, finalGoalDesc || null);
-    updateRequest.input("Measurability", sql.NVarChar, finalMeasurability || null);
+    updateRequest.input(
+      "Measurability",
+      sql.NVarChar,
+      finalMeasurability || null,
+    );
     updateRequest.input(
       "JointAccountability",
       sql.NVarChar,
@@ -2753,7 +2792,11 @@ const saveGoalWeightages = async (req, res) => {
   const ownerId = Number(req.body?.UserID);
   const quarter = String(req.body?.Quarter ?? "").trim();
   const requestedGoals = req.body?.Goals;
-  if (!Number.isInteger(ownerId) || !quarter || !Array.isArray(requestedGoals)) {
+  if (
+    !Number.isInteger(ownerId) ||
+    !quarter ||
+    !Array.isArray(requestedGoals)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Employee, quarter and goals are required.",
@@ -2781,8 +2824,8 @@ const saveGoalWeightages = async (req, res) => {
     if (!isAuthorized && (role === "MANAGER" || role === "HOD")) {
       isAuthorized = Boolean(
         owner &&
-          (Number(owner.ReportingManagerID) === Number(requesterId) ||
-            Number(owner.HODID) === Number(requesterId)),
+        (Number(owner.ReportingManagerID) === Number(requesterId) ||
+          Number(owner.HODID) === Number(requesterId)),
       );
     }
     if (!isAuthorized || Number(requesterId) === ownerId) {
@@ -2792,7 +2835,11 @@ const saveGoalWeightages = async (req, res) => {
       );
     }
 
-    const quarterGoals = await lockUserQuarterGoals(transaction, ownerId, quarter);
+    const quarterGoals = await lockUserQuarterGoals(
+      transaction,
+      ownerId,
+      quarter,
+    );
     const goalsById = new Map(
       quarterGoals.map((goal) => [String(goal.GoalID), goal]),
     );
@@ -2838,7 +2885,8 @@ const saveGoalWeightages = async (req, res) => {
         );
       }
       const weightageError = getGoalWeightageError(requested.Weightage);
-      if (weightageError) return reject(400, `${label(goal)}: ${weightageError}`);
+      if (weightageError)
+        return reject(400, `${label(goal)}: ${weightageError}`);
       newHundredthsById.set(
         String(goal.GoalID),
         toWeightageHundredths(requested.Weightage),
@@ -2899,7 +2947,10 @@ const saveGoalWeightages = async (req, res) => {
           ? requestedById.get(String(subGoal.SubGoalID))
           : subGoal.Weightage,
       }));
-      const subGoalError = getSubGoalWeightageError(merged, newHundredths / 100);
+      const subGoalError = getSubGoalWeightageError(
+        merged,
+        newHundredths / 100,
+      );
       if (subGoalError) return reject(400, `${label(goal)}: ${subGoalError}`);
       merged.forEach((subGoal, index) => {
         if (
@@ -2977,7 +3028,10 @@ const getGoalSheetRowErrors = (row, bounds, ownerUserId) => {
   const { goal } = row;
   const errors = {};
 
-  if (row.GoalID !== null && !(Number.isInteger(row.GoalID) && row.GoalID > 0)) {
+  if (
+    row.GoalID !== null &&
+    !(Number.isInteger(row.GoalID) && row.GoalID > 0)
+  ) {
     errors.GoalID = "This goal reference is invalid. Reload the page.";
   }
   if (!String(goal?.GoalTitle ?? "").trim()) {
@@ -3043,7 +3097,10 @@ const getSheetGoalAccessError = async (
     ).recordset[0];
 
   if (!goal) {
-    return { status: 404, message: "This draft goal no longer exists. Reload the page." };
+    return {
+      status: 404,
+      message: "This draft goal no longer exists. Reload the page.",
+    };
   }
   if (Number(goal.UserID) !== Number(userId)) {
     return { status: 403, message: "You can only edit your own goals." };
@@ -3129,7 +3186,9 @@ const getGoalSheet = async (req, res) => {
         ORDER BY GoalNumber, GoalID
       `);
 
-    const drafts = result.recordset.filter((goal) => goal.GoalStatus === "Draft");
+    const drafts = result.recordset.filter(
+      (goal) => goal.GoalStatus === "Draft",
+    );
     const otherGoals = result.recordset.filter(
       (goal) => goal.GoalStatus !== "Draft",
     );
@@ -3147,8 +3206,7 @@ const getGoalSheet = async (req, res) => {
         maxGoals: getSheetGoalSlots(otherGoals),
         // Weightage already used by this quarter's goals outside the sheet
         // (Submitted / Approved / ...; not Draft, Rejected or Cancelled).
-        allocatedWeightage:
-          getActiveWeightageHundredths(otherGoals) / 100,
+        allocatedWeightage: getActiveWeightageHundredths(otherGoals) / 100,
         openQuarters: openQuarters.map(toEntryQuarterSummary),
         goals,
       },
@@ -3290,7 +3348,8 @@ const saveGoalSheet = async (req, res) => {
   if (!GOAL_SHEET_STATUSES.includes(GoalStatus)) {
     return res.status(400).json({
       success: false,
-      message: "Goals can only be saved as Draft or Submitted from the goal sheet.",
+      message:
+        "Goals can only be saved as Draft or Submitted from the goal sheet.",
     });
   }
 
@@ -3391,7 +3450,8 @@ const saveGoalSheet = async (req, res) => {
 
     // Quarter already at 100% from goals outside the sheet: no new goals,
     // not even as drafts.
-    const otherActiveHundredths = getActiveWeightageHundredths(otherQuarterGoals);
+    const otherActiveHundredths =
+      getActiveWeightageHundredths(otherQuarterGoals);
     if (otherActiveHundredths >= FULL_ALLOCATION_HUNDREDTHS) {
       await transaction.rollback();
       const message = `Your ${bounds.label} goals already total ${formatWeightageHundredths(otherActiveHundredths)}%. No more goals can be added for this quarter.`;
@@ -3478,11 +3538,11 @@ const saveGoalSheet = async (req, res) => {
         GoalDescription:
           goal.GoalDescription !== undefined
             ? goal.GoalDescription || null
-            : existing?.GoalDescription ?? null,
+            : (existing?.GoalDescription ?? null),
         Measurability:
           goal.Measurability !== undefined
             ? goal.Measurability || null
-            : existing?.Measurability ?? null,
+            : (existing?.Measurability ?? null),
         JointAccountability: goal.JointAccountability || null,
         Weightage: Number(goal.Weightage),
         Priority: goal.Priority,
@@ -3491,7 +3551,7 @@ const saveGoalSheet = async (req, res) => {
         ValidationSource:
           goal.ValidationSource !== undefined
             ? goal.ValidationSource || null
-            : existing?.ValidationSource ?? null,
+            : (existing?.ValidationSource ?? null),
         CrossFunctionalGoal:
           goal.CrossFunctionalGoal !== undefined
             ? goal.CrossFunctionalGoal
@@ -3504,7 +3564,7 @@ const saveGoalSheet = async (req, res) => {
         GoalCategory:
           goal.GoalCategory !== undefined
             ? goal.GoalCategory || null
-            : existing?.GoalCategory ?? null,
+            : (existing?.GoalCategory ?? null),
       };
 
       let goalId = GoalID;
@@ -3516,7 +3576,11 @@ const saveGoalSheet = async (req, res) => {
           .input("GoalTitle", sql.NVarChar, values.GoalTitle)
           .input("GoalDescription", sql.NVarChar, values.GoalDescription)
           .input("Measurability", sql.NVarChar, values.Measurability)
-          .input("JointAccountability", sql.NVarChar, values.JointAccountability)
+          .input(
+            "JointAccountability",
+            sql.NVarChar,
+            values.JointAccountability,
+          )
           .input("Weightage", sql.Decimal(5, 2), values.Weightage)
           .input("Priority", sql.VarChar, values.Priority)
           .input("StartDate", sql.Date, values.StartDate)
@@ -3840,7 +3904,11 @@ const saveRejectedGoalSheet = async (req, res) => {
         : `This goal is not one of your rejected ${bounds.label} goals. Reload the page.`;
       const accessErrors = rows.map(() => null);
       accessErrors[index] = { GoalID: message };
-      return sendGoalSheetRowErrors(res, accessErrors, `Goal ${index + 1}: ${message}`);
+      return sendGoalSheetRowErrors(
+        res,
+        accessErrors,
+        `Goal ${index + 1}: ${message}`,
+      );
     }
 
     const otherQuarterGoals = quarterGoals.filter(
@@ -3902,7 +3970,8 @@ const saveRejectedGoalSheet = async (req, res) => {
         );
       }
 
-      const otherActiveHundredths = getActiveWeightageHundredths(otherQuarterGoals);
+      const otherActiveHundredths =
+        getActiveWeightageHundredths(otherQuarterGoals);
       const sheetHundredths = rows.reduce(
         (total, { goal }) => total + toWeightageHundredths(goal.Weightage),
         0,
@@ -3921,7 +3990,13 @@ const saveRejectedGoalSheet = async (req, res) => {
 
     const savedGoals = [];
 
-    for (const { goal, GoalID, startDateKey, timelineKey, validSubGoals } of rows) {
+    for (const {
+      goal,
+      GoalID,
+      startDateKey,
+      timelineKey,
+      validSubGoals,
+    } of rows) {
       const existing = quarterGoalsById.get(GoalID);
       // Goal number and quarter stay as they are, as in a single-goal edit.
       const values = {
@@ -3930,11 +4005,11 @@ const saveRejectedGoalSheet = async (req, res) => {
         GoalDescription:
           goal.GoalDescription !== undefined
             ? goal.GoalDescription || null
-            : existing.GoalDescription ?? null,
+            : (existing.GoalDescription ?? null),
         Measurability:
           goal.Measurability !== undefined
             ? goal.Measurability || null
-            : existing.Measurability ?? null,
+            : (existing.Measurability ?? null),
         JointAccountability: goal.JointAccountability || null,
         Weightage: Number(goal.Weightage),
         Priority: goal.Priority,
@@ -3943,7 +4018,7 @@ const saveRejectedGoalSheet = async (req, res) => {
         ValidationSource:
           goal.ValidationSource !== undefined
             ? goal.ValidationSource || null
-            : existing.ValidationSource ?? null,
+            : (existing.ValidationSource ?? null),
         CrossFunctionalGoal:
           goal.CrossFunctionalGoal !== undefined
             ? goal.CrossFunctionalGoal
@@ -3955,7 +4030,7 @@ const saveRejectedGoalSheet = async (req, res) => {
         GoalCategory:
           goal.GoalCategory !== undefined
             ? goal.GoalCategory || null
-            : existing.GoalCategory ?? null,
+            : (existing.GoalCategory ?? null),
       };
 
       await new sql.Request(transaction)
@@ -4001,7 +4076,11 @@ const saveRejectedGoalSheet = async (req, res) => {
         );
       }
 
-      const subGoalIds = await replaceSubGoals(transaction, GoalID, validSubGoals);
+      const subGoalIds = await replaceSubGoals(
+        transaction,
+        GoalID,
+        validSubGoals,
+      );
       await jointAccountabilityModel.syncJointAccountabilities(
         GoalID,
         resolveJointAccountabilities(goal.JointAccountabilities, subGoalIds),
@@ -4054,7 +4133,10 @@ const saveRejectedGoalSheet = async (req, res) => {
           : `${goalCountLabel} saved. They stay rejected until you resubmit them.`,
       data: {
         quarter: bounds.label,
-        goals: savedGoals.map(({ GoalID, SubGoalIDs }) => ({ GoalID, SubGoalIDs })),
+        goals: savedGoals.map(({ GoalID, SubGoalIDs }) => ({
+          GoalID,
+          SubGoalIDs,
+        })),
       },
     });
   } catch (error) {
@@ -4066,7 +4148,8 @@ const saveRejectedGoalSheet = async (req, res) => {
     console.error("Save Rejected Goal Sheet Error:", error);
     return res.status(500).json({
       success: false,
-      message: "Internal server error while saving rejected goals. No goals were saved.",
+      message:
+        "Internal server error while saving rejected goals. No goals were saved.",
       errors: error.message,
     });
   }
@@ -4417,10 +4500,9 @@ const changeGoalStatus = async (req, res) => {
     // NEW: Business Head is "final" either after Manager/HOD already approved,
     // OR when this employee reports directly to Business Head (no Manager/HOD stage exists).
     const isCfoRole = ["BUSINESSHEAD", "CFO"].includes(role);
-    const isDirectReport =
-      isCfoRole
-        ? await isDirectBusinessHeadReport(goalOwnerId, userId)
-        : false;
+    const isDirectReport = isCfoRole
+      ? await isDirectBusinessHeadReport(goalOwnerId, userId)
+      : false;
 
     const isFinalBusinessHeadAction =
       isCfoRole && (oldStatus !== "Submitted" || isDirectReport);
@@ -4537,7 +4619,6 @@ const changeGoalStatus = async (req, res) => {
             referenceType: "Goal",
             createdBy: userId,
           });
-
         }
       } catch (notifyErr) {
         console.error(
@@ -4672,8 +4753,7 @@ const submitGoalReview = async (req, res) => {
     const duplicateCheckReq = new sql.Request(transaction);
     const duplicateCheckRes = await duplicateCheckReq
       .input("GoalID", sql.BigInt, goalId)
-      .input("Quarter", sql.VarChar, reviewQuarter)
-      .query(`
+      .input("Quarter", sql.VarChar, reviewQuarter).query(`
         SELECT TOP 1 GoalID
         FROM ${ratingsTable}
         WHERE GoalID = @GoalID AND Quarter = @Quarter
@@ -4900,7 +4980,8 @@ const loadSubGoalForStatusChange = async (
   if (goal.GoalStatus !== "Approved") {
     return {
       status: 400,
-      message: "Sub-goal status can be updated only after the goal is approved.",
+      message:
+        "Sub-goal status can be updated only after the goal is approved.",
     };
   }
 
@@ -4909,9 +4990,11 @@ const loadSubGoalForStatusChange = async (
     return { status: 400, message: notStartedMessage };
   }
 
-  const subGoalsResult = await new sql.Request(transaction)
-    .input("GoalID", sql.BigInt, goalId)
-    .query(`
+  const subGoalsResult = await new sql.Request(transaction).input(
+    "GoalID",
+    sql.BigInt,
+    goalId,
+  ).query(`
       SELECT SubGoalID, SubGoalTitle, Status
       FROM dbo.GoalSubGoals WITH (UPDLOCK, HOLDLOCK)
       WHERE GoalID = @GoalID
@@ -5006,9 +5089,7 @@ const updateSubGoalStatus = async (req, res) => {
       success: true,
       message: "Sub-goal status updated successfully.",
       data: getSubGoalProgress(
-        subGoals.map((item) =>
-          item === subGoal ? { ...item, Status } : item,
-        ),
+        subGoals.map((item) => (item === subGoal ? { ...item, Status } : item)),
       ),
     });
   } catch (error) {
@@ -5046,9 +5127,11 @@ const getCompletionApproverId = async (transaction, ownerUserId) => {
 };
 
 const getGoalForCompletion = async (transaction, goalId) => {
-  const result = await new sql.Request(transaction)
-    .input("GoalID", sql.BigInt, goalId)
-    .query(`
+  const result = await new sql.Request(transaction).input(
+    "GoalID",
+    sql.BigInt,
+    goalId,
+  ).query(`
       SELECT GoalID, UserID, GoalTitle, GoalStatus, Weightage, StartDate,
              Timeline
       FROM dbo.Goals WITH (UPDLOCK, ROWLOCK)
@@ -5097,10 +5180,7 @@ const loadGoalForCompletionDecision = async (transaction, goalId, userId) => {
         "This goal's owner has no Reporting Manager, HOD or CFO to approve completion.",
     };
   }
-  if (
-    approverId !== Number(userId) ||
-    Number(goal.UserID) === Number(userId)
-  ) {
+  if (approverId !== Number(userId) || Number(goal.UserID) === Number(userId)) {
     return {
       status: 403,
       message:
@@ -5158,9 +5238,11 @@ const notifyCompletionEvent = async ({
 // Approved -> Completion Submitted. Returns false if the status changed
 // concurrently.
 const markGoalCompletionSubmitted = async (transaction, goalId) => {
-  const result = await new sql.Request(transaction)
-    .input("GoalID", sql.BigInt, goalId)
-    .query(`
+  const result = await new sql.Request(transaction).input(
+    "GoalID",
+    sql.BigInt,
+    goalId,
+  ).query(`
       UPDATE dbo.Goals
       SET GoalStatus = 'Completion Submitted',
           CompletionRequestedDate = GETDATE(),
@@ -5303,8 +5385,7 @@ const completeLastSubGoalAndSubmit = async (req, res) => {
       });
     }
 
-    await new sql.Request(transaction)
-      .input("SubGoalID", sql.BigInt, subGoalId)
+    await new sql.Request(transaction).input("SubGoalID", sql.BigInt, subGoalId)
       .query(`
         UPDATE dbo.GoalSubGoals
         SET Status = 'Completed'
@@ -5335,7 +5416,8 @@ const completeLastSubGoalAndSubmit = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Last sub-goal completed. Goal submitted for completion approval.",
+      message:
+        "Last sub-goal completed. Goal submitted for completion approval.",
     });
   } catch (error) {
     await rollbackQuietly(transaction);
@@ -5370,8 +5452,7 @@ const approveGoalCompletion = async (req, res) => {
 
     const updateResult = await new sql.Request(transaction)
       .input("GoalID", sql.BigInt, id)
-      .input("CompletionApprovedBy", sql.Int, userId)
-      .query(`
+      .input("CompletionApprovedBy", sql.Int, userId).query(`
         UPDATE dbo.Goals
         SET GoalStatus = 'Completed',
             AchievedWeightage = Weightage,
@@ -5460,8 +5541,7 @@ const rejectGoalCompletion = async (req, res) => {
         "CompletionRemark",
         sql.NVarChar(COMPLETION_REMARK_MAX_LENGTH),
         remark,
-      )
-      .query(`
+      ).query(`
         UPDATE dbo.Goals
         SET GoalStatus = 'Approved',
             CompletionRemark = @CompletionRemark,
@@ -5537,7 +5617,8 @@ const getPendingCompletionRequests = async (req, res) => {
 };
 
 // 'YYYY-MM-DD' -> 'DD/MM/YYYY' for messages shown to the user.
-const formatDisplayDateKey = (dateKey) => dateKey.split("-").reverse().join("/");
+const formatDisplayDateKey = (dateKey) =>
+  dateKey.split("-").reverse().join("/");
 
 // The goal-entry window that is open now, or else the next one to open (this
 // quarter's, days 1-7 of its last month, if still ahead; otherwise the next
@@ -5547,14 +5628,15 @@ const getRelevantGoalCreationWindow = (now = new Date()) => {
   const currentWindow = getGoalCreationWindow(now);
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
-  const window = currentWindow.isOpen || currentWindow.startDate > today
-    ? currentWindow
-    : getGoalCreationWindow(
-        getQuarterStartDate(
-          getNextFiscalQuarter(getFiscalQuarter(now).quarterEndDate)
-            .quarterEndDate,
-        ),
-      );
+  const window =
+    currentWindow.isOpen || currentWindow.startDate > today
+      ? currentWindow
+      : getGoalCreationWindow(
+          getQuarterStartDate(
+            getNextFiscalQuarter(getFiscalQuarter(now).quarterEndDate)
+              .quarterEndDate,
+          ),
+        );
 
   return {
     isOpen: currentWindow.isOpen,
@@ -5619,7 +5701,9 @@ const getAddGoalStatus = async (req, res) => {
     let reason = null;
     if (openQuarterStatuses.length === 0) {
       reason = `Goals for ${window.targetQuarter} can be added from ${formatDisplayDateKey(window.startDate)} to ${formatDisplayDateKey(window.endDate)}.`;
-    } else if (openQuarterStatuses.every((quarter) => quarter.isFullyAllocated)) {
+    } else if (
+      openQuarterStatuses.every((quarter) => quarter.isFullyAllocated)
+    ) {
       reason = `${openQuarterStatuses.map((quarter) => quarter.quarter).join(", ")} goals already total 100%.`;
     }
 
@@ -5643,7 +5727,8 @@ const getAddGoalStatus = async (req, res) => {
     console.error("Get Add Goal Status Error:", error);
     return res.status(500).json({
       success: false,
-      message: "Internal server error while checking whether goals can be added.",
+      message:
+        "Internal server error while checking whether goals can be added.",
       errors: error.message,
     });
   }
@@ -5672,8 +5757,7 @@ const getPendingGoals = async (req, res) => {
       .input("UserID", sql.Int, userId)
       .input("Today", sql.Date, todayKey)
       .input("TargetStart", sql.Date, target.startKey)
-      .input("TargetEnd", sql.Date, target.endKey)
-      .query(`
+      .input("TargetEnd", sql.Date, target.endKey).query(`
         SELECT g.GoalID, g.GoalNumber, g.GoalTitle, g.Quarter, g.Weightage,
                g.StartDate, g.Timeline,
                CASE WHEN ${isOverdueGoal("g", "@Today")} THEN 1 ELSE 0 END AS IsOverdue

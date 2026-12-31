@@ -2,14 +2,17 @@ const { poolPromise, sql } = require("../config/db");
 const xlsx = require("xlsx");
 const ExcelJS = require("exceljs");
 const fs = require("fs");
-const { registerUser, issueTemporaryPassword } = require("../services/authService");
+const {
+  registerUser,
+  issueTemporaryPassword,
+} = require("../services/authService");
 const welcomeMailQueue = require("../services/welcomeMailQueue");
 const userActivationService = require("../services/userActivationService");
 const passwordHistoryModel = require("../models/passwordHistoryModel");
 const withTransaction = require("../utils/withTransaction");
 const sessionService = require("../services/sessionService");
 const logger = require("../utils/logger");
-const path = require('path');
+const path = require("path");
 const {
   importEmployees: importEmployeeFile,
   ImportValidationError,
@@ -525,12 +528,10 @@ const updateEmployee = async (req, res) => {
       IsActive,
     } = req.body;
     if (!FirstName || !Username || !Email || !Role)
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "First name, username, email, and role are required.",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "First name, username, email, and role are required.",
+      });
 
     const fixedValidation = validateReportingHierarchyFixed({
       Role,
@@ -539,13 +540,11 @@ const updateEmployee = async (req, res) => {
       BusinessHeadID,
     });
     if (!fixedValidation.isValid)
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Reporting hierarchy validation failed.",
-          errors: fixedValidation.errors,
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Reporting hierarchy validation failed.",
+        errors: fixedValidation.errors,
+      });
     const dbValidation = await validateReportingHierarchyWithDb({
       Role,
       ReportingManagerID,
@@ -553,13 +552,11 @@ const updateEmployee = async (req, res) => {
       BusinessHeadID,
     });
     if (!dbValidation.isValid)
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Reporting hierarchy validation failed.",
-          errors: dbValidation.errors,
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Reporting hierarchy validation failed.",
+        errors: dbValidation.errors,
+      });
 
     const request = (await poolPromise).request();
     request.input("UserID", sql.Int, userId);
@@ -600,14 +597,12 @@ const updateEmployee = async (req, res) => {
   } catch (error) {
     console.error("Update Employee Error:", error);
     const duplicate = error.number === 2627 || error.number === 2601;
-    return res
-      .status(duplicate ? 400 : 500)
-      .json({
-        success: false,
-        message: duplicate
-          ? "Employee code, username, or email is already in use."
-          : "Failed to update employee.",
-      });
+    return res.status(duplicate ? 400 : 500).json({
+      success: false,
+      message: duplicate
+        ? "Employee code, username, or email is already in use."
+        : "Failed to update employee.",
+    });
   }
 };
 
@@ -678,7 +673,9 @@ const queueWelcomeMails = (items, source) => {
     const batchId = welcomeMailQueue.enqueueBatch(items, { source });
     return { batchId, mailsQueued: items.length, mailsFailed: 0 };
   } catch (error) {
-    logger.error(`[WELCOME MAIL] Could not queue ${items.length} mail(s) for ${source}: ${error.message}`);
+    logger.error(
+      `[WELCOME MAIL] Could not queue ${items.length} mail(s) for ${source}: ${error.message}`,
+    );
     return { batchId: null, mailsQueued: 0, mailsFailed: items.length };
   }
 };
@@ -870,7 +867,10 @@ const uploadEmployeesExcel = async (req, res) => {
         }
       } else {
         errorCount++;
-        const reasons = result.errors && result.errors.length ? result.errors.join(" ") : result.message;
+        const reasons =
+          result.errors && result.errors.length
+            ? result.errors.join(" ")
+            : result.message;
         errors.push(`Row ${rowNo}: ${reasons}`);
       }
     }
@@ -960,7 +960,9 @@ const importEmployees = async (req, res) => {
 const resendCredentials = async (req, res) => {
   const userId = Number(req.params.userId);
   if (!Number.isInteger(userId) || userId <= 0) {
-    return res.status(400).json({ success: false, message: "Invalid employee ID." });
+    return res
+      .status(400)
+      .json({ success: false, message: "Invalid employee ID." });
   }
 
   const admin = `userId=${req.user.userId} (${req.user.username})`;
@@ -976,7 +978,9 @@ const resendCredentials = async (req, res) => {
 
     const user = found.recordset[0];
     if (!user) {
-      return res.status(404).json({ success: false, message: "Employee not found." });
+      return res
+        .status(404)
+        .json({ success: false, message: "Employee not found." });
     }
     if (!user.IsActive) {
       return res.status(400).json({
@@ -987,7 +991,8 @@ const resendCredentials = async (req, res) => {
     if (!user.Email || !String(user.Email).trim()) {
       return res.status(400).json({
         success: false,
-        message: "This user has no email address. Add one before resending credentials.",
+        message:
+          "This user has no email address. Add one before resending credentials.",
       });
     }
 
@@ -996,14 +1001,17 @@ const resendCredentials = async (req, res) => {
     // New temporary password, lockout cleared, and the replaced hash into
     // PasswordHistory, all in one transaction.
     const updated = await withTransaction(async (transaction) => {
-      const current = await passwordHistoryModel.getUserForPasswordChange(transaction, userId, { forUpdate: true });
+      const current = await passwordHistoryModel.getUserForPasswordChange(
+        transaction,
+        userId,
+        { forUpdate: true },
+      );
       if (!current || !current.IsActive) return false;
 
       await transaction
         .request()
         .input("UserID", sql.Int, userId)
-        .input("PasswordHash", sql.NVarChar, passwordHash)
-        .query(`
+        .input("PasswordHash", sql.NVarChar, passwordHash).query(`
           UPDATE dbo.Users
           SET PasswordHash = @PasswordHash,
               DefaultPasswordFlag = 1,
@@ -1019,7 +1027,8 @@ const resendCredentials = async (req, res) => {
         transaction,
         userId,
         current.PasswordHash,
-        current.DefaultPasswordFlag === true || current.DefaultPasswordFlag === 1,
+        current.DefaultPasswordFlag === true ||
+          current.DefaultPasswordFlag === 1,
       );
 
       // New temporary password: logged out on every device.
@@ -1038,10 +1047,16 @@ const resendCredentials = async (req, res) => {
       });
     }
 
-    logger.info(`[CREDENTIALS] Resend by admin ${admin} for userId=${userId} at ${new Date().toISOString()}: password reset`);
+    logger.info(
+      `[CREDENTIALS] Resend by admin ${admin} for userId=${userId} at ${new Date().toISOString()}: password reset`,
+    );
 
     try {
-      await welcomeMailQueue.sendNow({ user, temporaryPassword, source: "resend-credentials" });
+      await welcomeMailQueue.sendNow({
+        user,
+        temporaryPassword,
+        source: "resend-credentials",
+      });
     } catch (mailError) {
       // Already logged by the queue (without the password).
       return res.status(502).json({
@@ -1051,7 +1066,9 @@ const resendCredentials = async (req, res) => {
       });
     }
 
-    logger.info(`[CREDENTIALS] Resend by admin ${admin} for userId=${userId}: welcome email sent`);
+    logger.info(
+      `[CREDENTIALS] Resend by admin ${admin} for userId=${userId}: welcome email sent`,
+    );
 
     return res.json({
       success: true,
@@ -1077,7 +1094,9 @@ const getActivationSummary = async (req, res) => {
     return res.json({ success: true, data: summary });
   } catch (error) {
     console.error("Activation Summary Error:", error);
-    return res.status(500).json({ success: false, message: "Failed to load inactive users." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to load inactive users." });
   }
 };
 
@@ -1098,7 +1117,12 @@ const activateAllUsers = async (req, res) => {
     });
   } catch (error) {
     console.error("Activate All Users Error:", error);
-    return res.status(500).json({ success: false, message: "Failed to activate users. No changes were saved." });
+    return res
+      .status(500)
+      .json({
+        success: false,
+        message: "Failed to activate users. No changes were saved.",
+      });
   }
 };
 
@@ -1113,22 +1137,29 @@ const ACTIVATE_USER_MESSAGES = {
     "User activated. They have logged in before, so they keep their current password and no email was sent. Use Resend Credentials if they need a new one.",
   noEmail: () =>
     "User activated, but they have no email address, so no login details were sent. Add an email, then use Resend Credentials.",
-  failed: () => "User activated, but the login email could not be sent. Please use Resend Credentials.",
+  failed: () =>
+    "User activated, but the login email could not be sent. Please use Resend Credentials.",
 };
 
 const activateUser = async (req, res) => {
   const userId = Number(req.params.userId);
   if (!Number.isInteger(userId) || userId <= 0) {
-    return res.status(400).json({ success: false, message: "Invalid employee ID." });
+    return res
+      .status(400)
+      .json({ success: false, message: "Invalid employee ID." });
   }
 
   try {
     const result = await userActivationService.activateUser(req.user, userId);
     if (result.status === "notFound") {
-      return res.status(404).json({ success: false, message: "Employee not found." });
+      return res
+        .status(404)
+        .json({ success: false, message: "Employee not found." });
     }
     if (result.status === "alreadyActive") {
-      return res.status(400).json({ success: false, message: "This user is already active." });
+      return res
+        .status(400)
+        .json({ success: false, message: "This user is already active." });
     }
     return res.json({
       success: true,
@@ -1138,7 +1169,12 @@ const activateUser = async (req, res) => {
     });
   } catch (error) {
     console.error("Activate User Error:", error);
-    return res.status(500).json({ success: false, message: "Failed to activate the user. No changes were saved." });
+    return res
+      .status(500)
+      .json({
+        success: false,
+        message: "Failed to activate the user. No changes were saved.",
+      });
   }
 };
 
@@ -1151,7 +1187,8 @@ const getWelcomeMailBatch = (req, res) => {
   if (!status) {
     return res.status(404).json({
       success: false,
-      message: "Mail batch not found. It may have expired or the server was restarted.",
+      message:
+        "Mail batch not found. It may have expired or the server was restarted.",
     });
   }
   return res.json({ success: true, data: status });
