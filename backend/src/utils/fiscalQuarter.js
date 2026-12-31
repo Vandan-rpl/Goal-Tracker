@@ -200,9 +200,7 @@ function applyWindowOverride(windowKey, date, getDefault) {
       // the day asked about (so no "closes in 2 days" reminder fires).
       endDate: override.endKey ? keyToDate(override.endKey) : keyToDate(dayKey),
       isOpen: true,
-      ...(override.note
-        ? { note: override.note }
-        : override.endKey ? {} : { note: "Opened by Admin until further notice." }),
+      ...(override.note ? { note: override.note } : {}),
       overrideId: override.id,
       overrideMode: override.mode,
     };

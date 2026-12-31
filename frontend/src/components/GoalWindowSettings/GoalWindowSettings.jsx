@@ -191,13 +191,7 @@ export default function GoalWindowSettings() {
                     )}
                   </div>
                   <div className="mt-1 text-xs text-slate-500">
-                    {window.current.overrideMode === "OPEN"
-                      ? (() => {
-                          const opening = overrides.find((item) => item.id === window.current.overrideId);
-                          return `Opened by Admin ${formatRange(window.current.startKey, opening ? opening.endKey : window.current.endKey)}.`;
-                        })()
-                      : ""}
-                    {" "}Normal schedule this quarter: {formatRange(window.normal.startKey, window.normal.endKey)}.
+                    Normal schedule this quarter: {formatRange(window.normal.startKey, window.normal.endKey)}.
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-2">
