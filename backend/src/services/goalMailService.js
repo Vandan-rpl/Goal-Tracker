@@ -98,6 +98,44 @@ const GOAL_MAIL_EVENTS = Object.freeze({
     actionRequired: false,
     message: () => "Your goal has been rejected.",
     details: () => [],
+    note: () => "Please revise this goal in Goal Tracker and resubmit it for approval.",
+  },
+  // Sent to the owner's Reporting Manager when they resubmit rejected goals:
+  // one mail per resubmission, listing every goal in it.
+  // context: { ownerId, ownerName, quarter, goals: [{ goalId, title }] }.
+  [GoalMailEvent.RESUBMITTED]: {
+    needsGoal: false,
+    purpose: (context) => (context.goals.length === 1 ? "Goal resubmitted" : "Goals resubmitted"),
+    actionRequired: true,
+    subjectTitle: (context) =>
+      context.goals.length === 1
+        ? context.goals[0].title
+        : `${context.goals.length} goals from ${context.ownerName}`,
+    message: (goal, context) =>
+      context.goals.length === 1
+        ? `${context.ownerName} has revised and resubmitted a rejected goal for your approval.`
+        : `${context.ownerName} has revised and resubmitted ${context.goals.length} rejected goals for your approval.`,
+    details: (goal, context) => [
+      context.goals.length === 1
+        ? ["Goal", context.goals[0].title]
+        : ["Goals", context.goals.map(({ title }, index) => `${index + 1}. ${title}`).join("\n")],
+      ["Quarter", formatQuarter(context.quarter)],
+      ["Goal owner", context.ownerName],
+    ],
+    note: (context) =>
+      context.goals.length === 1
+        ? ACTION_REQUIRED_NOTE
+        : `Action required: please open these goals in ${PORTAL_NAME} to review them and approve or reject them. ` +
+          "Approval can only be done in the app.",
+    link: (context) =>
+      context.goals.length === 1
+        ? `/goals/view/${context.goals[0].goalId}`
+        : `/manager/team-management?${new URLSearchParams({
+            userId: context.ownerId,
+            name: context.ownerName,
+            quarter: context.quarter,
+          })}`,
+    linkText: (context) => (context.goals.length === 1 ? "View Goal" : "Review Goals"),
   },
   [GoalMailEvent.REVIEWED]: {
     purpose: "Goal reviewed",
@@ -381,7 +419,8 @@ const buildHtml = (definition, goal, context, recipient, testRecipient) => {
  * @param {object} context
  * @param {number} context.recipientId   UserID who gets the email
  * @param {number} [context.goalId]      the goal (every event except
- *                                       WINDOW_REMINDER and CFO_REMARK)
+ *                                       WINDOW_REMINDER, CFO_REMARK and
+ *                                       RESUBMITTED)
  * @param {*} [context.rating] / comment / remark / quarter /
  *            progressPercentage / feedback / window / stage /
  *            startDate / endDate / daysLeft  event-specific values

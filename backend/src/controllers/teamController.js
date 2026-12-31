@@ -1,8 +1,9 @@
 const { poolPromise, sql } = require("../config/db");
 const { notifyUser } = require("../services/notifyService");
+const { sendGoalMail } = require("../services/goalMailService");
+const { GoalMailEvent, getGoalStatusLabel } = require("../constants/goalConstants");
 const { canApproveOrRejectGoal } = require("./goalController");
 const { isGoLiveOpenQuarter } = require("../utils/fiscalQuarter");
-const { getGoalStatusLabel } = require("../constants/goalConstants");
 
 // Goals waiting for a Manager/HOD's approval, which drive the dot when one
 // person's direct reports are fetched (GET /members/:userId): only
@@ -329,6 +330,14 @@ const updateStatus = async (req, res) => {
             referenceType: "Goal",
             createdBy: performedBy,
           });
+
+          // Only a rejection is emailed: the owner has to revise and resubmit.
+          if (!isApproved) {
+            sendGoalMail(GoalMailEvent.REJECTED, {
+              goalId: Number(goalId),
+              recipientId: employee.UserID,
+            });
+          }
         }
       } catch (notifyErr) {
         console.error(

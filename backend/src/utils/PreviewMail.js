@@ -274,6 +274,24 @@ const GOAL_MAILS = [
         ],
     },
     {
+        event: GoalMailEvent.REJECTED,
+        title: "Goal rejected",
+        when: "The Manager, HOD, CFO or Admin rejects a goal.",
+        to: "The goal owner",
+        status: STATUS.ACTIVE,
+    },
+    {
+        event: GoalMailEvent.RESUBMITTED,
+        title: "Goal resubmitted",
+        when: "Employee resubmits rejected goals. One mail per resubmission, listing every goal in it.",
+        to: "The Reporting Manager only",
+        status: STATUS.ACTIVE,
+        contextVariants: [
+            ["One goal", { ownerId: 1, ownerName: "Rahul Sharma", quarter: "Q4-2027", goals: [{ goalId: 1, title: "Reduce scrap rate" }] }],
+            ["Several goals", { ownerId: 1, ownerName: "Rahul Sharma", quarter: "Q4-2027", goals: [{ goalId: 1, title: "Reduce scrap rate" }, { goalId: 2, title: "Improve delivery & quality" }] }],
+        ],
+    },
+    {
         event: GoalMailEvent.COMPLETION_REQUESTED,
         title: "Completion requested",
         when: "Employee clicks Mark complete on a goal.",

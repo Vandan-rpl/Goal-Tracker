@@ -405,6 +405,29 @@ const notifyGoalHierarchy = async (
   return notifiedIds;
 };
 
+// Emails the owner's Reporting Manager (not the HOD or CFO) when rejected
+// goals are resubmitted: one mail listing all of them. A first submission is
+// not emailed (see notifyGoalHierarchy). `goals` is [{ goalId, title }].
+// Call it un-awaited after the commit; it never throws.
+const mailResubmittedGoals = async (ownerId, quarter, goals) => {
+  try {
+    const owner = await getUserContact(await poolPromise, ownerId);
+    const managerId = Number(owner?.ReportingManagerID);
+    if (!managerId || managerId === Number(ownerId)) return;
+
+    await sendGoalMail(GoalMailEvent.RESUBMITTED, {
+      recipientId: managerId,
+      ownerId,
+      ownerName:
+        `${owner.FirstName || ""} ${owner.LastName || ""}`.trim() || "Employee",
+      quarter,
+      goals,
+    });
+  } catch (error) {
+    console.error(`[GOAL MAIL FAILED] resubmitted goals. ownerId=${ownerId}:`, error);
+  }
+};
+
 const JOINT_ACCOUNTABILITY_NOTIFICATION_TYPE = "GOAL_JOINT_ADDED";
 
 // Tells each person in a goal's joint accountability that they were added
@@ -2743,6 +2766,11 @@ const updateGoal = async (req, res) => {
           finalGoalTitle,
           newStatus,
         );
+        if (currentStatus === "Rejected") {
+          mailResubmittedGoals(existingGoal.UserID, newQuarter, [
+            { goalId: Number(id), title: finalGoalTitle },
+          ]);
+        }
       } catch (notificationError) {
         // The goal was successfully submitted, so a notification outage
         // should not report the request as failed to the employee.
@@ -4120,6 +4148,11 @@ const saveRejectedGoalSheet = async (req, res) => {
           );
         }
       }
+      mailResubmittedGoals(
+        userId,
+        bounds.label,
+        savedGoals.map(({ GoalID, GoalTitle }) => ({ goalId: Number(GoalID), title: GoalTitle })),
+      );
     }
 
     const goalCountLabel = `${savedGoals.length} goal${savedGoals.length === 1 ? "" : "s"}`;
@@ -4619,6 +4652,14 @@ const changeGoalStatus = async (req, res) => {
             referenceType: "Goal",
             createdBy: userId,
           });
+
+          // Only a rejection is emailed: the owner has to revise and resubmit.
+          if (!isApproved) {
+            sendGoalMail(GoalMailEvent.REJECTED, {
+              goalId: Number(id),
+              recipientId: employee.UserID,
+            });
+          }
         }
       } catch (notifyErr) {
         console.error(

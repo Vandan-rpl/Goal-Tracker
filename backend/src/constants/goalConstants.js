@@ -12,6 +12,7 @@ const GoalMailEvent = Object.freeze({
   SUBMITTED: "submitted",
   APPROVED: "approved",
   REJECTED: "rejected",
+  RESUBMITTED: "resubmitted",
   REVIEWED: "reviewed",
   CFO_REVIEWED: "cfoReviewed",
   CFO_REVIEWED_APPROVER: "cfoReviewedApprover",
