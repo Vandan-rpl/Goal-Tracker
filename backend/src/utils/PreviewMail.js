@@ -264,6 +264,16 @@ const GOAL_MAILS = [
         ],
     },
     {
+        event: GoalMailEvent.CFO_REMARK,
+        title: "CFO remark",
+        when: "The CFO adds a user's overall remark for a quarter, or changes its text. Nothing when the text is unchanged.",
+        to: "The user the remark is about",
+        status: STATUS.ACTIVE,
+        contextVariants: [
+            ["Remark", { quarter: "Q4-2027", remark: "Good progress on costs & quality.\nFocus on <delivery> next quarter." }],
+        ],
+    },
+    {
         event: GoalMailEvent.COMPLETION_REQUESTED,
         title: "Completion requested",
         when: "Employee clicks Mark complete on a goal.",

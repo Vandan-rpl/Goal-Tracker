@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "id": 1,
+    "window": "managerHodApproval",
+    "mode": "OPEN",
+    "startKey": "2026-12-31",
+    "endKey": null,
+    "note": null,
+    "createdBy": 1,
+    "createdByName": "admin",
+    "createdDate": "2026-12-31T06:58:57.941Z"
+  }
+]

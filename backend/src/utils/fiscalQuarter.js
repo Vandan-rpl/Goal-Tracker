@@ -355,6 +355,25 @@ function isGoLiveOpenQuarter(label, date = new Date()) {
   return getGoLiveOpenQuarters(date).some((quarter) => quarter.label === label);
 }
 
+// The quarter whose goals are being approved on `date` (same rule as the
+// frontend's getReviewQuarterValue): the approval windows run in a quarter's
+// last month for the NEXT quarter; in other months (a window opened by Admin)
+// it is the current quarter.
+function getReviewQuarter(date = new Date()) {
+  const current = getFiscalQuarter(date);
+  const isLastMonthOfQuarter = toDate(date).getMonth() % 3 === 2;
+  return isLastMonthOfQuarter
+    ? getNextFiscalQuarter(current.quarterEndDate).label
+    : current.label;
+}
+
+// Whether the CFO approval window is open for this quarter's goals. Go-live
+// quarters are exempt from the window, as in goal approval.
+function isCfoApprovalOpenForQuarter(label, date = new Date()) {
+  if (isGoLiveOpenQuarter(label, date)) return true;
+  return getCfoApprovalWindow(date).isOpen && getReviewQuarter(date) === label;
+}
+
 // Temporary goal-entry override. Opens goal entry for ONE quarter between two
 // dates (inclusive), outside the normal window. Read here only, like the
 // go-live switch above; it only adds a quarter to getOpenGoalEntryQuarters
@@ -470,6 +489,8 @@ module.exports = {
   getGoalWindowOverrides,
   getGoLiveOpenQuarters,
   isGoLiveOpenQuarter,
+  getReviewQuarter,
+  isCfoApprovalOpenForQuarter,
   getOpenGoalEntryQuarters,
   getGoalEntryOverrideQuarter,
   logGoalEntryOverrideMode,

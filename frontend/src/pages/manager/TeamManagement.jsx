@@ -11,6 +11,7 @@ import {
 } from "../../utils/fiscalQuarter";
 import useAuth from "../../hooks/useAuth";
 import CompletionRequests from "../../components/GoalCompletion/CompletionRequests";
+import CfoRemarkEditor from "../../components/CfoRemarks/CfoRemarkEditor";
 import { formatDisplayDate } from "../../utils/dateTime";
 import { getGoalDisplayStatus, getGoalStatusLabelOf } from "../../utils/goalStatus";
 import { getRoleLabel } from "../../utils/roleLabel";
@@ -467,6 +468,16 @@ const TeamManagement = () => {
               </button>
             )}
           </div>
+
+          {/* The CFO's overall remark for the filtered quarter (the review
+              quarter when showing all). */}
+          {role === "BUSINESSHEAD" && (
+            <CfoRemarkEditor
+              key={`${selectedUser.id}-${quarterFilter || REVIEW_QUARTER}`}
+              userId={selectedUser.id}
+              quarter={quarterFilter || REVIEW_QUARTER}
+            />
+          )}
 
           <div className="bg-white shadow rounded-lg overflow-hidden">
             <div className="overflow-x-auto">

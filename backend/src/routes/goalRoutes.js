@@ -31,6 +31,12 @@ const {
     getPendingCompletionRequests,
 } = require('../controllers/goalController');
 
+const {
+    getMyRemark,
+    getUserRemark,
+    saveUserRemark,
+} = require('../controllers/cfoRemarkController');
+
 const { verifyToken } = require('../middleware/authMiddleware');
 const { requireGoalAccess } = require('../middleware/goalAccessMiddleware');
 const goalImportUpload = require('../middleware/goalImportUpload');
@@ -71,6 +77,13 @@ router.get('/pending', getPendingGoals);
 router.get('/joint-accountability-users', getJointAccountabilityUsers);
 // The joint goal list and accept / decline live in jointGoalRoutes (open to
 // joint users below the Goal Tracker grade).
+
+// CFO Remarks: one overall remark per user per quarter. '/mine' is the
+// logged-in user's own (from the token); the others are CFO only (checked in
+// cfoRemarkService). Keep '/mine' above '/:userId'.
+router.get('/cfo-remarks/mine', getMyRemark);
+router.get('/cfo-remarks/:userId', getUserRemark);
+router.put('/cfo-remarks/:userId', saveUserRemark);
 
 //get all employee goals for CFO
 router.get('/all-employee-goals', getAllEmployeeGoals);

@@ -72,6 +72,7 @@ const noComment = (value, fallback) => (value && String(value).trim()) || fallba
  *   details(goal, context)  extra [label, value] rows; empty values are left out
  *   needsGoal               false = not about one goal (no goal rows, own link)
  *   link(context)           path of the button link when needsGoal is false
+ *   greeting                word before the name (default "Hello")
  * Optional, for goal mails (default: the goal is the subject):
  *   goalSubjectTitle(goal, context)  subject title instead of the goal title
  *   goalLabel(context)               label of the goal row instead of "Goal"
@@ -231,6 +232,22 @@ const GOAL_MAIL_EVENTS = Object.freeze({
     goalLink: () => "/goals/joint",
     linkText: "Open Joint Goals",
   },
+  // Sent to the user when the CFO adds or changes their overall remark for a
+  // quarter (services/cfoRemarkService.js). context: { quarter, remark }.
+  [GoalMailEvent.CFO_REMARK]: {
+    needsGoal: false,
+    purpose: "CFO remark",
+    actionRequired: false,
+    subjectTitle: (context) => formatQuarter(context.quarter),
+    greeting: "Dear",
+    message: () => "The CFO has added or updated a remark for you in Goal Tracker.",
+    details: (goal, context) => [
+      ["Quarter", formatQuarter(context.quarter)],
+      ["CFO remark", context.remark],
+    ],
+    link: () => "/goals",
+    linkText: "Open Goal Management",
+  },
   [GoalMailEvent.DUE_REMINDER]: {
     purpose: (context) =>
       `Goal completion due in ${context.daysLeft} day${context.daysLeft === 1 ? "" : "s"}`,
@@ -345,7 +362,7 @@ const buildHtml = (definition, goal, context, recipient, testRecipient) => {
   return `
             <div style="font-family: Arial, sans-serif; font-size: 14px; color: #222;">
                 ${testBanner}
-                <h3>Hello ${escapeHtml(recipient.firstName || recipient.name || "there")},</h3>
+                <h3>${escapeHtml(definition.greeting || "Hello")} ${escapeHtml(recipient.firstName || recipient.name || "there")},</h3>
                 <p>${escapeHtml(definition.message(goal, context))}</p>
                 <table style="border-collapse: collapse; margin: 12px 0;">${rowHtml}
                 </table>
@@ -364,7 +381,7 @@ const buildHtml = (definition, goal, context, recipient, testRecipient) => {
  * @param {object} context
  * @param {number} context.recipientId   UserID who gets the email
  * @param {number} [context.goalId]      the goal (every event except
- *                                       WINDOW_REMINDER)
+ *                                       WINDOW_REMINDER and CFO_REMARK)
  * @param {*} [context.rating] / comment / remark / quarter /
  *            progressPercentage / feedback / window / stage /
  *            startDate / endDate / daysLeft  event-specific values

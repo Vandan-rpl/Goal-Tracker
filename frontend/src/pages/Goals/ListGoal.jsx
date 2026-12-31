@@ -15,6 +15,7 @@ import {
   isGoalActiveForOwner,
 } from "../../utils/goalStatus";
 import MarkCompleteButton from "../../components/GoalCompletion/MarkCompleteButton";
+import MyCfoRemark from "../../components/CfoRemarks/MyCfoRemark";
 import { formatDisplayDate } from "../../utils/dateTime";
 
 const STATUS_OPTIONS = [
@@ -202,6 +203,8 @@ const ListGoal = () => {
             {error}
           </div>
         )}
+
+        <MyCfoRemark quarter={quarter} />
 
         {/* Goals Table Card */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
