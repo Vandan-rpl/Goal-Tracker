@@ -146,20 +146,12 @@ const MyTasks = () => {
 
   return (
     <TaskWorkbookFrame
+      fillHeight
+      showDescription
       barSubtitle="My tasks"
       badge="MY TASKS"
       title="My Tasks"
       description="Type new tasks in the blank rows (or fill them with Upload Excel), then press Submit below the sheet to save them all."
-      actions={
-        !loading && (
-          <div className="flex items-center gap-4 text-sm">
-            {/* <span className="text-slate-600"><strong className="text-[#2c3e82]">{openCount}</strong> open</span> */}
-            {overdueCount > 0 && (
-              <span className="text-[#b3403f]"><strong>{overdueCount}</strong> overdue</span>
-            )}
-          </div>
-        )
-      }
       filters={
         <>
           <div>
@@ -267,7 +259,7 @@ const MyTasks = () => {
       {error && (
         <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>
       )}
-      <TaskExcelPanel mode="my" onRows={importRows} />
+      <TaskExcelPanel mode="my" onRows={importRows} note={!loading && overdueCount > 0 ? `${overdueCount} overdue` : null} />
       {loading ? (
         <p className="border border-[#aeb9cc] px-4 py-8 text-center text-sm text-slate-500">Loading your tasks...</p>
       ) : !isCurrentMonth && tasks.length === 0 ? (
@@ -280,7 +272,7 @@ const MyTasks = () => {
           bulkSubmit
           mode="own"
           groups={[{ employee: ME, tasks, canAdd: isCurrentMonth }]}
-          blankRows={3}
+          blankRows={5}
           showGroupHeaders={false}
           newTaskIds={newTaskIds}
           onSaved={reload}

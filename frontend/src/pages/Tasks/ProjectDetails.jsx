@@ -217,6 +217,7 @@ const ProjectDetails = () => {
 
   return (
     <TaskWorkbookFrame
+      fillHeight
       barSubtitle="Projects"
       badge="PROJECT"
       title={project.ProjectName}
@@ -276,7 +277,7 @@ const ProjectDetails = () => {
       )}
 
       {/* Members */}
-      <div className="mb-6 border border-[#cbd4e2] bg-white">
+      <div className="mb-3 border border-[#cbd4e2] bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#cbd4e2] bg-[#e5eaf3] px-3 py-2">
           <p className="text-sm font-bold text-[#30415f]">Members ({members.length})</p>
           {canManage && !adding && (
@@ -335,7 +336,7 @@ const ProjectDetails = () => {
         mode={viewsAll ? "assign" : "own"}
         project={{ ProjectID: project.ProjectID, members }}
         groups={[{ employee: sheetEmployee, tasks, canAdd }]}
-        blankRows={viewsAll ? 2 : 3}
+        blankRows={5}
         showGroupHeaders={false}
         newTaskIds={newTaskIds}
         onSaved={reload}

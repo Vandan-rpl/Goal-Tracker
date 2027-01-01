@@ -1,5 +1,9 @@
 import { useRef, useState } from "react";
-import { downloadTaskTemplate, getTaskApiError, importTaskSheet } from "../../services/taskService";
+import {
+  downloadTaskTemplate,
+  getTaskApiError,
+  importTaskSheet,
+} from "../../services/taskService";
 import { TASK_PRIORITIES } from "../../utils/taskStatus";
 import { NEW_TASK_STATUSES } from "../../utils/taskImport";
 
@@ -29,7 +33,12 @@ const COLUMNS = {
  * onRows(rows) adds the rows to the page and returns (or resolves to)
  * { loaded, skipped: [{ rowNumber, reason }], problems } for the summary.
  */
-export default function TaskExcelPanel({ mode, onRows, submitLabel = "Submit" }) {
+export default function TaskExcelPanel({
+  mode,
+  onRows,
+  submitLabel = "Submit",
+  note = null,
+}) {
   const fileInputRef = useRef(null);
   const [downloading, setDownloading] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -63,11 +72,15 @@ export default function TaskExcelPanel({ mode, onRows, submitLabel = "Submit" })
       try {
         data = await importTaskSheet(mode, file);
       } catch (err) {
-        setError(`${getTaskApiError(err, "Unable to read the Excel file.").message} No tasks were loaded.`);
+        setError(
+          `${getTaskApiError(err, "Unable to read the Excel file.").message} No tasks were loaded.`,
+        );
         return;
       }
       const result = await onRows(data.rows || []);
-      const skipped = [...(data.skipped || []), ...(result.skipped || [])].sort((a, b) => a.rowNumber - b.rowNumber);
+      const skipped = [...(data.skipped || []), ...(result.skipped || [])].sort(
+        (a, b) => a.rowNumber - b.rowNumber,
+      );
       setReport({ loaded: result.loaded, problems: result.problems, skipped });
     } finally {
       setImporting(false);
@@ -77,20 +90,26 @@ export default function TaskExcelPanel({ mode, onRows, submitLabel = "Submit" })
   const columns = COLUMNS[mode];
 
   return (
-    <div className="mb-4 border border-[#cbd4e2] bg-[#f8fafc] p-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mb-3">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <p className="text-sm font-semibold text-slate-800">Listed your tasks in Excel?</p>
+          <p className="text-sm font-semibold text-slate-800">
+            Listed your tasks in Excel?
+            {note && (
+              <span className="ml-3 text-xs text-[#b3403f]">{note}</span>
+            )}
+          </p>
           <p className="text-xs text-slate-500">
-            Upload the file to fill the task rows below. Nothing is saved until you click {submitLabel}.
+            Upload the file to fill the task rows below. Nothing is saved until
+            you click {submitLabel}.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2 sm:flex-nowrap">
           <button
             type="button"
             onClick={download}
             disabled={downloading}
-            className="inline-flex cursor-pointer items-center gap-1.5 border border-blue-200 bg-white px-3.5 py-2 text-sm font-semibold text-[#2c3e82] transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border border-[#2c3e82] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#2c3e82] shadow-sm transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {downloading ? "Downloading..." : "Download Excel Template"}
           </button>
@@ -98,7 +117,7 @@ export default function TaskExcelPanel({ mode, onRows, submitLabel = "Submit" })
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={importing}
-            className="inline-flex cursor-pointer items-center gap-1.5 bg-[#2c3e82] px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border border-[#2c3e82] bg-[#2c3e82] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {importing ? "Reading file..." : "Upload Excel Template"}
           </button>
@@ -117,7 +136,10 @@ export default function TaskExcelPanel({ mode, onRows, submitLabel = "Submit" })
       </div>
 
       {error && (
-        <div className="mt-3 border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700" role="alert">
+        <div
+          className="mt-3 border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700"
+          role="alert"
+        >
           {error}
         </div>
       )}
@@ -125,13 +147,16 @@ export default function TaskExcelPanel({ mode, onRows, submitLabel = "Submit" })
       {report && (
         <div
           className={`mt-3 border p-3 text-sm ${
-            report.loaded > 0 ? "border-green-200 bg-green-50 text-green-800" : "border-amber-200 bg-amber-50 text-amber-900"
+            report.loaded > 0
+              ? "border-green-200 bg-green-50 text-green-800"
+              : "border-amber-200 bg-amber-50 text-amber-900"
           }`}
           role="status"
         >
           <p className="font-semibold">
-            {report.loaded} {report.loaded === 1 ? "row" : "rows"} loaded · {report.skipped.length} skipped as duplicates
-            · {report.problems} with problems to fix
+            {report.loaded} {report.loaded === 1 ? "row" : "rows"} loaded ·{" "}
+            {report.skipped.length} skipped as duplicates · {report.problems}{" "}
+            with problems to fix
           </p>
           <p className="mt-1 text-xs">
             {report.loaded > 0

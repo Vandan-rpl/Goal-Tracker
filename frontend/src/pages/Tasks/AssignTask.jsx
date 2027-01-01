@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import TaskWorkbookFrame, {
+  taskSecondaryButtonClass,
+  taskSheetScrollClass,
   taskFilterControlClass,
   taskFilterLabelClass,
 } from "../../components/TaskWorkbookFrame/TaskWorkbookFrame";
@@ -21,20 +24,21 @@ import {
   getTaskStatusClasses,
   getTodayKey,
 } from "../../utils/taskStatus";
-import { worksheetControlClass, worksheetLineAddClass, worksheetLineRemoveClass } from "../../utils/goalWorksheet";
+import { worksheetControlClass, worksheetLineRemoveClass } from "../../utils/goalWorksheet";
 import { formatDisplayDate } from "../../utils/dateTime";
 import useTasksAccess from "../../hooks/useTasksAccess";
+import useFrozenColumns, { FROZEN_COLUMNS, frozenCellClass, frozenHeadClass } from "../../hooks/useFrozenColumns";
 import { NEW_TASK_STATUSES, findProjectByName, invalidCellClass, taskMatchKey } from "../../utils/taskImport";
 
 // Same grid look as the task sheet (components/TaskSheet).
 const COLUMNS = ["Sr.No.", "Employee", "Project", "Task Name", "Priority", "Created Date", "Due Date", "Status", ""];
 const headClass =
-  "sticky top-0 z-2 h-10.5 border-r border-b border-[#cbd4e2] bg-[#dce5f2] px-2.5 py-2 text-left text-[11px] font-bold leading-[1.35] text-[#30415f] align-middle whitespace-nowrap last:border-r-0";
+  "sticky top-0 z-4 h-10.5 border-r border-b border-[#cbd4e2] bg-[#dce5f2] px-2.5 py-2 text-left text-[11px] font-bold leading-[1.35] text-[#30415f] align-middle whitespace-nowrap last:border-r-0";
 const cellClass = "p-0 border-r border-b border-[#d5dce5] last:border-r-0 align-top";
 const cellInputClass = `${worksheetControlClass} disabled:text-slate-500`;
 const readOnlyClass = "px-2.5 py-3 text-xs text-[#202522]";
 
-const INITIAL_ROWS = 3;
+const INITIAL_ROWS = 5;
 
 let rowCounter = 0;
 // imported: the row came from an Excel upload (its problems show at once);
@@ -224,7 +228,15 @@ const AssignTask = () => {
     setSuccess(null);
   };
 
-  const addRow = () => setRows((current) => [...current, newRow()]);
+  // "+ Add row" sits below the sheet, always in view; it scrolls the sheet
+  // to the new row at the end.
+  const sheetBoxRef = useRef(null);
+  useFrozenColumns(sheetBoxRef, "assign");
+  const addRow = () => {
+    flushSync(() => setRows((current) => [...current, newRow()]));
+    const box = sheetBoxRef.current;
+    box?.scrollTo({ top: box.scrollHeight, left: 0 });
+  };
 
   const removeRow = (key) => {
     setRows((current) => (current.length > 1 ? current.filter((row) => row.key !== key) : current));
@@ -347,13 +359,14 @@ const AssignTask = () => {
 
   return (
     <TaskWorkbookFrame
+      fillHeight
       barSubtitle="Assign tasks"
       // badge="CFO"
       title="Assign Task"
       description={`Pick ${isBusinessHead ? "an employee" : "one of your direct reports"} on each row and type the task. Use + Add row for more, then press Submit once to assign them all. Each employee is emailed.`}
-      actions={
-        <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
-          <div className="w-full sm:w-48">
+      filters={
+        <>
+          <div>
             <label htmlFor="assign-from-month" className={taskFilterLabelClass}>From Month</label>
             <MonthInput
               id="assign-from-month"
@@ -369,7 +382,7 @@ const AssignTask = () => {
               className={taskFilterControlClass}
             />
           </div>
-          <div className="w-full sm:w-48">
+          <div>
             <label htmlFor="assign-to-month" className={taskFilterLabelClass}>To Month</label>
             <MonthInput
               id="assign-to-month"
@@ -385,7 +398,7 @@ const AssignTask = () => {
               className={taskFilterControlClass}
             />
           </div>
-        </div>
+        </>
       }
       footer={`Tasks assigned in the selected months are listed first. New tasks can be added only when the range ends in the current month; Upload Excel fills rows from a file (nothing is saved until Submit). Rows left completely blank are skipped. Status sets the task's starting status (blank = Not Started); after that, Status and User's Remarks are updated by the employee. Assigned tasks cannot be edited; add remarks or delete them in ${isBusinessHead ? "All Tasks" : "Team Tasks"}.`}
     >
@@ -408,12 +421,12 @@ const AssignTask = () => {
 
       <TaskExcelPanel mode="assign" onRows={importRows} />
 
-      <div className="max-w-full overflow-x-auto border border-[#aeb9cc] bg-white [scrollbar-color:#aeb9cc_#edf1f7] scrollbar-thin">
+      <div ref={sheetBoxRef} className={taskSheetScrollClass}>
         <table className="min-w-full border-separate border-spacing-0 text-xs text-[#202522]">
           <thead>
             <tr>
               {COLUMNS.map((heading, i) => (
-                <th key={heading || `col-${i}`} className={`${headClass} ${i === 0 ? "bg-[#e5eaf3] text-center" : ""}`}>{heading}</th>
+                <th key={heading || `col-${i}`} data-freeze={FROZEN_COLUMNS[heading]} className={`${headClass} ${frozenHeadClass(heading)} ${i === 0 ? "bg-[#e5eaf3] text-center" : ""}`}>{heading}</th>
               ))}
             </tr>
           </thead>
@@ -434,19 +447,19 @@ const AssignTask = () => {
             )}
             {savedTasks.map((task, index) => (
               <tr key={task.TaskID} className="bg-[#fafbfd]">
-                <td className={`${cellClass} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>{index + 1}</td>
-                <td className={`${cellClass} min-w-[240px]`}>
+                <td className={`${cellClass} ${frozenCellClass("sr")} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>{index + 1}</td>
+                <td className={`${cellClass} w-60 min-w-[240px]`}>
                   <div className={readOnlyClass}>
                     {task.EmployeeName}
                     {task.EmployeeCode && <span className="text-slate-500"> – {task.EmployeeCode}</span>}
                   </div>
                 </td>
-                <td className={`${cellClass} min-w-[180px]`}>
+                <td className={`${cellClass} w-45 min-w-[180px]`}>
                   <div className={`${readOnlyClass} ${task.ProjectName ? "" : "text-slate-400"}`}>
                     {task.ProjectName || "—"}
                   </div>
                 </td>
-                <td className={`${cellClass} min-w-[260px]`}>
+                <td className={`${cellClass} ${frozenCellClass("task")} min-w-[260px] bg-inherit`}>
                   <div className={`${readOnlyClass} whitespace-pre-wrap break-words`}>{task.TaskName}</div>
                 </td>
                 <td className={`${cellClass} w-32 min-w-[110px]`}>
@@ -477,10 +490,10 @@ const AssignTask = () => {
               const cellError = (field) => (fieldErrors[field] ? invalidCellClass : "");
               return (
                 <React.Fragment key={row.key}>
-                  <tr className={message ? "bg-red-50/40" : "bg-white"}>
-                    <td className={`${cellClass} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>{serial}</td>
+                  <tr className={message ? "bg-[#fffafa]" : "bg-white"}>
+                    <td className={`${cellClass} ${frozenCellClass("sr")} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>{serial}</td>
 
-                    <td className={`${cellClass} min-w-[240px] ${cellError("employee")}`}>
+                    <td className={`${cellClass} w-60 min-w-[240px] ${cellError("employee")}`}>
                       <select
                         value={row.employeeId}
                         onChange={(e) => changeEmployee(row.key, e.target.value)}
@@ -495,7 +508,7 @@ const AssignTask = () => {
                       </select>
                     </td>
 
-                    <td className={`${cellClass} min-w-[180px] ${cellError("project")}`}>
+                    <td className={`${cellClass} w-45 min-w-[180px] ${cellError("project")}`}>
                       {(() => {
                         const projects = row.employeeId ? projectsByUser[row.employeeId] : undefined;
                         const loadingProjects = Boolean(row.employeeId) && projects === null;
@@ -532,7 +545,7 @@ const AssignTask = () => {
                       })()}
                     </td>
 
-                    <td className={`${cellClass} min-w-[260px] ${cellError("taskName")}`}>
+                    <td className={`${cellClass} ${frozenCellClass("task")} min-w-[260px] ${cellError("taskName") || "bg-inherit"}`}>
                       <input
                         type="text"
                         value={row.taskName}
@@ -611,20 +624,16 @@ const AssignTask = () => {
                 </React.Fragment>
               );
             })}
-            {isCurrentMonth && (
-              <tr>
-                <td colSpan={COLUMNS.length} className="px-3 py-2 border-b border-[#d5dce5] bg-white">
-                  <button type="button" onClick={addRow} disabled={saving} className={worksheetLineAddClass}>
-                    + Add row
-                  </button>
-                </td>
-              </tr>
-            )}
           </tbody>
         </table>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
+        {isCurrentMonth && (
+          <button type="button" onClick={addRow} disabled={saving} className={`${taskSecondaryButtonClass} mr-auto`}>
+            + Add row
+          </button>
+        )}
         <span className="text-xs text-slate-500">
           {savedLoading ? "" : `${savedTasks.length} task(s) assigned in ${rangeLabel}`}
           {isCurrentMonth && ` · ${filledRows.length} ready to assign`}

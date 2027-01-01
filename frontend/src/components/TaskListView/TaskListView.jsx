@@ -1,9 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useRef,
+} from "react";
 import { useDispatch } from "react-redux";
 import { toast } from "react-toastify";
 import ConfirmDialog from "../ConfirmDialog/ConfirmDialog";
 import TaskFormDialog from "../TaskFormDialog/TaskFormDialog";
+import useFrozenColumns, {
+  FROZEN_COLUMNS,
+  frozenCellClass,
+  frozenHeadClass,
+} from "../../hooks/useFrozenColumns";
 import TaskWorkbookFrame, {
+  taskSheetScrollClass,
   taskFilterControlClass as selectClass,
   taskFilterLabelClass as filterLabelClass,
   taskSecondaryButtonClass,
@@ -45,8 +57,9 @@ const EMPTY_FILTERS = {
 
 // Same look as the Add Goal worksheet and TaskSheet.
 const headClass =
-  "sticky top-0 z-2 border-r border-b border-[#cbd4e2] bg-[#dce5f2] px-2.5 py-2.5 text-left text-[11px] font-bold leading-[1.35] text-[#30415f] align-middle whitespace-nowrap last:border-r-0";
-const cellClass = "border-r border-b border-[#d5dce5] px-2.5 py-2.5 align-top text-xs text-[#202522] last:border-r-0";
+  "sticky top-0 z-4 border-r border-b border-[#cbd4e2] bg-[#dce5f2] px-2.5 py-2.5 text-left text-[11px] font-bold leading-[1.35] text-[#30415f] align-middle whitespace-nowrap last:border-r-0";
+const cellClass =
+  "border-r border-b border-[#d5dce5] px-2.5 py-2.5 align-top text-xs text-[#202522] last:border-r-0";
 
 // Square labels in the workbook palette.
 const STATUS_LABEL_CLASSES = {
@@ -82,7 +95,8 @@ const REMARKS = {
   },
 };
 
-const labelClass = "inline-flex border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap";
+const labelClass =
+  "inline-flex border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap";
 
 /**
  * Team Tasks / All Tasks: workbook frame with summary counts, filters, the
@@ -129,10 +143,17 @@ export default function TaskListView({
   const dispatch = useDispatch();
 
   const [tasks, setTasks] = useState([]);
-  const [options, setOptions] = useState({ employees: [], departments: [], projects: [] });
+  const [options, setOptions] = useState({
+    employees: [],
+    departments: [],
+    projects: [],
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, ...initialFilters }));
+  const [filters, setFilters] = useState(() => ({
+    ...EMPTY_FILTERS,
+    ...initialFilters,
+  }));
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -181,7 +202,9 @@ export default function TaskListView({
   useEffect(() => {
     let ignore = false;
 
-    const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ""));
+    const params = Object.fromEntries(
+      Object.entries(filters).filter(([, value]) => value !== ""),
+    );
 
     const load = async () => {
       try {
@@ -193,18 +216,23 @@ export default function TaskListView({
         setRemarkDrafts({});
 
         if (markSeenOnLoad) {
-          const unseenIds = list.filter((task) => !task.IsSeenByUser).map((task) => task.TaskID);
+          const unseenIds = list
+            .filter((task) => !task.IsSeenByUser)
+            .map((task) => task.TaskID);
           if (unseenIds.length > 0) {
             setNewTaskIds((current) => new Set([...current, ...unseenIds]));
             markTasksSeen(unseenIds)
-              .then((result) => dispatch(taskUnseenCountReceived(result?.unseenCount)))
+              .then((result) =>
+                dispatch(taskUnseenCountReceived(result?.unseenCount)),
+              )
               .catch(() => {
                 // Stays unseen; it is marked on the next visit.
               });
           }
         }
       } catch (err) {
-        if (!ignore) setError(getTaskApiError(err, "Failed to load tasks.").message);
+        if (!ignore)
+          setError(getTaskApiError(err, "Failed to load tasks.").message);
       } finally {
         if (!ignore) setLoading(false);
       }
@@ -247,7 +275,10 @@ export default function TaskListView({
 
   // The project picked in the Project filter, if any.
   const selectedProject = useMemo(
-    () => (options.projects || []).find((p) => String(p.ProjectID) === String(filters.project)) || null,
+    () =>
+      (options.projects || []).find(
+        (p) => String(p.ProjectID) === String(filters.project),
+      ) || null,
     [options.projects, filters.project],
   );
 
@@ -261,9 +292,18 @@ export default function TaskListView({
       const term = search.trim().toLowerCase();
       (options.employees || [])
         .filter((emp) => selectedProject.MemberIDs.includes(emp.UserID))
-        .filter((emp) => !filters.department || emp.DepartmentName === filters.department)
-        .filter((emp) => !filters.employeeId || String(emp.UserID) === String(filters.employeeId))
-        .filter((emp) => !term || (emp.FullName || "").toLowerCase().includes(term))
+        .filter(
+          (emp) =>
+            !filters.department || emp.DepartmentName === filters.department,
+        )
+        .filter(
+          (emp) =>
+            !filters.employeeId ||
+            String(emp.UserID) === String(filters.employeeId),
+        )
+        .filter(
+          (emp) => !term || (emp.FullName || "").toLowerCase().includes(term),
+        )
         .forEach((emp) => {
           groups.set(emp.UserID, {
             userId: emp.UserID,
@@ -291,15 +331,31 @@ export default function TaskListView({
       group.department = task.DepartmentName;
       group.tasks.push(task);
     });
-    return [...groups.values()].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-  }, [groupByEmployee, visibleTasks, selectedProject, options.employees, filters.department, filters.employeeId, search]);
+    return [...groups.values()].sort((a, b) =>
+      (a.name || "").localeCompare(b.name || ""),
+    );
+  }, [
+    groupByEmployee,
+    visibleTasks,
+    selectedProject,
+    options.employees,
+    filters.department,
+    filters.employeeId,
+    search,
+  ]);
 
   // Pages count employees when grouped, tasks otherwise.
   const pageItems = groupByEmployee ? employeeGroups : visibleTasks;
   const totalPages = Math.max(1, Math.ceil(pageItems.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
-  const pageTasks = visibleTasks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const pageGroups = employeeGroups.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageTasks = visibleTasks.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  );
+  const pageGroups = employeeGroups.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  );
 
   const toggleEmployee = (userId) =>
     setExpandedIds((current) => {
@@ -309,13 +365,27 @@ export default function TaskListView({
       return next;
     });
 
-  const allExpanded = employeeGroups.length > 0 && employeeGroups.every((g) => expandedIds.has(g.userId));
+  const allExpanded =
+    employeeGroups.length > 0 &&
+    employeeGroups.every((g) => expandedIds.has(g.userId));
   const toggleAllEmployees = () =>
-    setExpandedIds(allExpanded ? new Set() : new Set(employeeGroups.map((g) => g.userId)));
+    setExpandedIds(
+      allExpanded ? new Set() : new Set(employeeGroups.map((g) => g.userId)),
+    );
 
-  const hasFilters = Object.values(filters).some((value) => value !== "") || Boolean(search) || overdueOnly;
+  const hasFilters =
+    Object.values(filters).some((value) => value !== "") ||
+    Boolean(search) ||
+    overdueOnly;
   const hasActions = useMemo(
-    () => tasks.some((t) => t.CanEditDetails || t.CanEditStatus || t.CanEditUserRemarks || t.CanDelete),
+    () =>
+      tasks.some(
+        (t) =>
+          t.CanEditDetails ||
+          t.CanEditStatus ||
+          t.CanEditUserRemarks ||
+          t.CanDelete,
+      ),
     [tasks],
   );
 
@@ -352,7 +422,8 @@ export default function TaskListView({
   };
 
   const draftKey = (kind, task) => `${kind.key}:${task.TaskID}`;
-  const remarkDraftOf = (kind, task) => remarkDrafts[draftKey(kind, task)] ?? task[kind.field] ?? "";
+  const remarkDraftOf = (kind, task) =>
+    remarkDrafts[draftKey(kind, task)] ?? task[kind.field] ?? "";
 
   const handleRemarkSubmit = async (kind, task) => {
     const remarks = remarkDraftOf(kind, task).trim();
@@ -360,8 +431,12 @@ export default function TaskListView({
     try {
       setRemarkSavingKey(key);
       const result = await kind.submit(task.TaskID, remarks);
-      if (result?.mailWarning) toast.warning(`Remark saved. ${result.mailWarning}`);
-      else toast.success(`Remark saved and emailed to ${task.EmployeeName || "the employee"}.`);
+      if (result?.mailWarning)
+        toast.warning(`Remark saved. ${result.mailWarning}`);
+      else
+        toast.success(
+          `Remark saved and emailed to ${task.EmployeeName || "the employee"}.`,
+        );
       reload();
     } catch (err) {
       const apiError = getTaskApiError(err, `Failed to save ${kind.label}.`);
@@ -385,7 +460,12 @@ export default function TaskListView({
             rows={2}
             maxLength={TASK_REMARKS_MAX}
             value={draft}
-            onChange={(e) => setRemarkDrafts((current) => ({ ...current, [key]: e.target.value }))}
+            onChange={(e) =>
+              setRemarkDrafts((current) => ({
+                ...current,
+                [key]: e.target.value,
+              }))
+            }
             disabled={saving}
             placeholder="Add a remark..."
             aria-label={`${kind.label} for ${task.TaskName}`}
@@ -393,7 +473,9 @@ export default function TaskListView({
           />
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <span className="text-[10px] text-slate-500">
-              {task[kind.dateField] ? `Last: ${formatTaskDateTime(task[kind.dateField])}` : ""}
+              {task[kind.dateField]
+                ? `Last: ${formatTaskDateTime(task[kind.dateField])}`
+                : ""}
             </span>
             <button
               type="button"
@@ -413,7 +495,9 @@ export default function TaskListView({
       <div className="max-w-xs">
         <p className="whitespace-pre-wrap break-words">{task[kind.field]}</p>
         {task[kind.dateField] && (
-          <p className="mt-0.5 text-[10px] text-slate-500">{formatTaskDateTime(task[kind.dateField])}</p>
+          <p className="mt-0.5 text-[10px] text-slate-500">
+            {formatTaskDateTime(task[kind.dateField])}
+          </p>
         )}
       </div>
     );
@@ -422,7 +506,9 @@ export default function TaskListView({
   const headings = [
     "Sr.No.",
     // Grouped rows carry the employee in their group header instead.
-    ...(showEmployee && !groupByEmployee ? ["Employee Name", "Department"] : []),
+    ...(showEmployee && !groupByEmployee
+      ? ["Employee Name", "Department"]
+      : []),
     "Task Name",
     "Priority",
     "Due Date",
@@ -433,56 +519,95 @@ export default function TaskListView({
     ...(hasActions ? ["Actions"] : []),
   ];
 
+  const sheetBoxRef = useRef(null);
+  useFrozenColumns(sheetBoxRef, headings.join("|"));
+
   const renderTaskRow = (task, srNo) => {
     const isNew = markSeenOnLoad && newTaskIds.has(task.TaskID);
-    const canEdit = task.CanEditDetails || task.CanEditStatus || task.CanEditUserRemarks;
+    const canEdit =
+      task.CanEditDetails || task.CanEditStatus || task.CanEditUserRemarks;
     return (
-      <tr key={task.TaskID} className={`${isNew ? "bg-blue-50" : "bg-white"} hover:bg-[#f4f6fa]`}>
-        <td className={`${cellClass} w-14 bg-[#edf1f7] text-center font-medium text-slate-600`}>
+      <tr
+        key={task.TaskID}
+        className={`${isNew ? "bg-blue-50" : "bg-white"} hover:bg-[#f4f6fa]`}
+      >
+        <td
+          className={`${cellClass} ${frozenCellClass("sr")} w-14 bg-[#edf1f7] text-center font-medium text-slate-600`}
+        >
           {srNo}
         </td>
         {showEmployee && !groupByEmployee && (
           <>
             <td className={`${cellClass} whitespace-nowrap`}>
-              <p className="font-semibold text-slate-900">{task.EmployeeName}</p>
-              {task.EmployeeCode && <p className="text-[10px] text-slate-500">{task.EmployeeCode}</p>}
+              <p className="font-semibold text-slate-900">
+                {task.EmployeeName}
+              </p>
+              {task.EmployeeCode && (
+                <p className="text-[10px] text-slate-500">
+                  {task.EmployeeCode}
+                </p>
+              )}
             </td>
-            <td className={`${cellClass} whitespace-nowrap text-slate-600`}>{task.DepartmentName || "—"}</td>
+            <td className={`${cellClass} whitespace-nowrap text-slate-600`}>
+              {task.DepartmentName || "—"}
+            </td>
           </>
         )}
-        <td className={`${cellClass} min-w-[220px] max-w-sm`}>
+        <td
+          className={`${cellClass} ${frozenCellClass("task")} min-w-[220px] max-w-sm bg-inherit`}
+        >
           {(isNew || task.IsAssignedByBusinessHead || task.ProjectName) && (
             <div className="mb-1 flex flex-wrap gap-1">
-              {isNew && <span className="bg-[#2c3e82] px-1.5 py-0.5 text-[10px] font-bold text-white">New</span>}
+              {isNew && (
+                <span className="bg-[#2c3e82] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  New
+                </span>
+              )}
               {task.ProjectName && (
-                <span className={`${labelClass} border-violet-200 bg-violet-50 text-violet-800`}>
+                <span
+                  className={`${labelClass} border-violet-200 bg-violet-50 text-violet-800`}
+                >
                   Project: {task.ProjectName}
                 </span>
               )}
               {task.IsAssignedByBusinessHead && (
-                <span className={`${labelClass} border-blue-200 bg-blue-50 text-[#2c3e82]`}>
+                <span
+                  className={`${labelClass} border-blue-200 bg-blue-50 text-[#2c3e82]`}
+                >
                   Assigned by {getAssignerLabel(task)}
                 </span>
               )}
             </div>
           )}
-          <p className="font-semibold whitespace-pre-wrap break-words">{task.TaskName}</p>
+          <p className="font-semibold whitespace-pre-wrap break-words">
+            {task.TaskName}
+          </p>
         </td>
         <td className={cellClass}>
-          <span className={`${labelClass} ${PRIORITY_LABEL_CLASSES[task.Priority] || PRIORITY_LABEL_CLASSES.Low}`}>
+          <span
+            className={`${labelClass} ${PRIORITY_LABEL_CLASSES[task.Priority] || PRIORITY_LABEL_CLASSES.Low}`}
+          >
             {task.Priority}
           </span>
         </td>
-        <td className={`${cellClass} whitespace-nowrap ${task.IsOverdue ? "font-semibold text-[#b3403f]" : ""}`}>
+        <td
+          className={`${cellClass} whitespace-nowrap ${task.IsOverdue ? "font-semibold text-[#b3403f]" : ""}`}
+        >
           {formatTaskDate(task.DueDate)}
         </td>
         <td className={`${cellClass} whitespace-nowrap`}>
           <div className="flex flex-wrap items-center gap-1">
-            <span className={`${labelClass} ${STATUS_LABEL_CLASSES[task.Status] || STATUS_LABEL_CLASSES.Pending}`}>
+            <span
+              className={`${labelClass} ${STATUS_LABEL_CLASSES[task.Status] || STATUS_LABEL_CLASSES.Pending}`}
+            >
               {task.Status}
             </span>
             {task.IsOverdue && (
-              <span className={`${labelClass} border-red-200 bg-red-50 text-[#b3403f]`}>Overdue</span>
+              <span
+                className={`${labelClass} border-red-200 bg-red-50 text-[#b3403f]`}
+              >
+                Overdue
+              </span>
             )}
           </div>
         </td>
@@ -490,7 +615,9 @@ export default function TaskListView({
         <td className={cellClass}>{renderRemarks(REMARKS.manager, task)}</td>
         <td className={`${cellClass} min-w-[180px]`}>
           {task.UserRemarks ? (
-            <p className="max-w-xs whitespace-pre-wrap break-words">{task.UserRemarks}</p>
+            <p className="max-w-xs whitespace-pre-wrap break-words">
+              {task.UserRemarks}
+            </p>
           ) : (
             <span className="text-slate-400">—</span>
           )}
@@ -529,13 +656,17 @@ export default function TaskListView({
   );
 
   const changeProject = (value) => {
-    const project = (options.projects || []).find((p) => String(p.ProjectID) === String(value));
+    const project = (options.projects || []).find(
+      (p) => String(p.ProjectID) === String(value),
+    );
     setFilters((current) => ({
       ...current,
       project: value,
       // Drop an employee who isn't in the newly picked project.
       employeeId:
-        project && current.employeeId && !project.MemberIDs.includes(Number(current.employeeId))
+        project &&
+        current.employeeId &&
+        !project.MemberIDs.includes(Number(current.employeeId))
           ? ""
           : current.employeeId,
     }));
@@ -555,7 +686,9 @@ export default function TaskListView({
   const filterControls = (
     <>
       <div>
-        <label htmlFor="task-filter-search" className={filterLabelClass}>Search</label>
+        <label htmlFor="task-filter-search" className={filterLabelClass}>
+          Search
+        </label>
         <input
           id="task-filter-search"
           type="search"
@@ -571,7 +704,9 @@ export default function TaskListView({
 
       {filterKeys.includes("project") && (
         <div>
-          <label htmlFor="task-filter-project" className={filterLabelClass}>Project</label>
+          <label htmlFor="task-filter-project" className={filterLabelClass}>
+            Project
+          </label>
           <select
             id="task-filter-project"
             value={filters.project}
@@ -581,7 +716,9 @@ export default function TaskListView({
             <option value="">All Tasks</option>
             <option value="none">Non-project tasks</option>
             {(options.projects || []).map((p) => (
-              <option key={p.ProjectID} value={p.ProjectID}>{p.ProjectName}</option>
+              <option key={p.ProjectID} value={p.ProjectID}>
+                {p.ProjectName}
+              </option>
             ))}
           </select>
         </div>
@@ -589,7 +726,9 @@ export default function TaskListView({
 
       {filterKeys.includes("department") && (
         <div>
-          <label htmlFor="task-filter-department" className={filterLabelClass}>Department</label>
+          <label htmlFor="task-filter-department" className={filterLabelClass}>
+            Department
+          </label>
           <select
             id="task-filter-department"
             value={filters.department}
@@ -597,14 +736,20 @@ export default function TaskListView({
             className={selectClass}
           >
             <option value="">All Departments</option>
-            {(options.departments || []).map((d) => <option key={d} value={d}>{d}</option>)}
+            {(options.departments || []).map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
           </select>
         </div>
       )}
 
       {filterKeys.includes("employee") && (
         <div>
-          <label htmlFor="task-filter-employee" className={filterLabelClass}>Employee</label>
+          <label htmlFor="task-filter-employee" className={filterLabelClass}>
+            Employee
+          </label>
           <select
             id="task-filter-employee"
             value={filters.employeeId}
@@ -613,10 +758,15 @@ export default function TaskListView({
           >
             <option value="">All Employees</option>
             {employeeOptions
-              .filter((emp) => !filters.department || emp.DepartmentName === filters.department)
+              .filter(
+                (emp) =>
+                  !filters.department ||
+                  emp.DepartmentName === filters.department,
+              )
               .map((emp) => (
                 <option key={emp.UserID} value={emp.UserID}>
-                  {emp.FullName}{emp.DepartmentName ? ` – ${emp.DepartmentName}` : ""}
+                  {emp.FullName}
+                  {emp.DepartmentName ? ` – ${emp.DepartmentName}` : ""}
                 </option>
               ))}
           </select>
@@ -625,7 +775,9 @@ export default function TaskListView({
 
       {filterKeys.includes("status") && (
         <div>
-          <label htmlFor="task-filter-status" className={filterLabelClass}>Status</label>
+          <label htmlFor="task-filter-status" className={filterLabelClass}>
+            Status
+          </label>
           <select
             id="task-filter-status"
             value={filters.status}
@@ -633,14 +785,20 @@ export default function TaskListView({
             className={selectClass}
           >
             <option value="">All Status</option>
-            {TASK_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+            {TASK_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
           </select>
         </div>
       )}
 
       {filterKeys.includes("priority") && (
         <div>
-          <label htmlFor="task-filter-priority" className={filterLabelClass}>Priority</label>
+          <label htmlFor="task-filter-priority" className={filterLabelClass}>
+            Priority
+          </label>
           <select
             id="task-filter-priority"
             value={filters.priority}
@@ -648,7 +806,11 @@ export default function TaskListView({
             className={selectClass}
           >
             <option value="">All Priorities</option>
-            {TASK_PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+            {TASK_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
           </select>
         </div>
       )}
@@ -656,7 +818,9 @@ export default function TaskListView({
       {filterKeys.includes("dueRange") && (
         <>
           <div>
-            <label htmlFor="task-filter-due-from" className={filterLabelClass}>Due Date From</label>
+            <label htmlFor="task-filter-due-from" className={filterLabelClass}>
+              Due Date From
+            </label>
             <DateInput
               id="task-filter-due-from"
               value={filters.dueFrom}
@@ -666,7 +830,9 @@ export default function TaskListView({
             />
           </div>
           <div>
-            <label htmlFor="task-filter-due-to" className={filterLabelClass}>Due Date To</label>
+            <label htmlFor="task-filter-due-to" className={filterLabelClass}>
+              Due Date To
+            </label>
             <DateInput
               id="task-filter-due-to"
               value={filters.dueTo}
@@ -680,7 +846,9 @@ export default function TaskListView({
 
       {filterKeys.includes("source") && (
         <div>
-          <label htmlFor="task-filter-source" className={filterLabelClass}>Source</label>
+          <label htmlFor="task-filter-source" className={filterLabelClass}>
+            Source
+          </label>
           <select
             id="task-filter-source"
             value={filters.source}
@@ -688,7 +856,11 @@ export default function TaskListView({
             className={selectClass}
           >
             <option value="">Self-added and Assigned</option>
-            {TASK_SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            {TASK_SOURCES.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
           </select>
         </div>
       )}
@@ -712,6 +884,7 @@ export default function TaskListView({
 
   return (
     <TaskWorkbookFrame
+      fillHeight
       barSubtitle={barSubtitle}
       badge={badge}
       title={title}
@@ -721,7 +894,11 @@ export default function TaskListView({
           <>
             {headerActions}
             {allowAdd && (
-              <button type="button" onClick={() => setEditing("new")} className={taskSecondaryButtonClass}>
+              <button
+                type="button"
+                onClick={() => setEditing("new")}
+                className={taskSecondaryButtonClass}
+              >
                 + Add Task
               </button>
             )}
@@ -731,13 +908,15 @@ export default function TaskListView({
       filters={filterControls}
       footer={footer}
     >
-      {/* Summary strip */}
-      <div className="mb-5 flex flex-wrap items-stretch border border-[#cbd4e2] bg-white">
+      {/* Summary line */}
+      <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500">
         {summaryBoxes.map((box) => (
-          <div key={box.label} className="min-w-[110px] flex-1 border-r border-[#d5dce5] px-4 py-3 last:border-r-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#30415f]">{box.label}</p>
-            <p className="mt-1 text-2xl font-bold text-[#2c3e82]">{loading ? "–" : box.value}</p>
-          </div>
+          <span key={box.label}>
+            <strong className="mr-1.5 text-base font-bold text-[#2c3e82]">
+              {loading ? "–" : box.value}
+            </strong>
+            {box.label}
+          </span>
         ))}
         <button
           type="button"
@@ -747,42 +926,45 @@ export default function TaskListView({
           }}
           aria-pressed={overdueOnly}
           title={overdueOnly ? "Show all tasks" : "Show only overdue tasks"}
-          className={`min-w-[110px] flex-1 cursor-pointer px-4 py-3 text-left transition ${
-            overdueOnly ? "bg-[#b3403f] text-white" : "bg-red-50 hover:bg-red-100"
+          className={`cursor-pointer px-3 py-1 font-semibold transition ${
+            overdueOnly
+              ? "bg-[#b3403f] text-white"
+              : "bg-red-50 text-[#b3403f] hover:bg-red-100"
           }`}
         >
-          <p className={`text-[11px] font-bold uppercase tracking-wider ${overdueOnly ? "text-white" : "text-[#b3403f]"}`}>
-            Overdue {overdueOnly ? "· showing" : ""}
-          </p>
-          <p className={`mt-1 text-2xl font-bold ${overdueOnly ? "text-white" : "text-[#b3403f]"}`}>
+          <strong className="mr-1.5 text-base font-bold">
             {loading ? "–" : summary.overdue}
-          </p>
+          </strong>
+          Overdue{overdueOnly ? " · showing" : ""}
         </button>
-      </div>
-
-      {error && (
-        <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>
-      )}
-
-      {groupByEmployee && !loading && employeeGroups.length > 0 && (
-        <div className="mb-2 flex justify-end">
+        {groupByEmployee && !loading && employeeGroups.length > 0 && (
           <button
             type="button"
             onClick={toggleAllEmployees}
-            className="cursor-pointer text-xs font-semibold text-[#2c3e82] hover:underline"
+            className="ml-auto cursor-pointer font-semibold text-[#2c3e82] hover:underline"
           >
             {allExpanded ? "Collapse all" : "Expand all"}
           </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
+          {error}
         </div>
       )}
 
       {/* Task Grid */}
-      <div className="max-w-full overflow-x-auto border border-[#aeb9cc] bg-white [scrollbar-color:#aeb9cc_#edf1f7] scrollbar-thin">
+      <div ref={sheetBoxRef} className={taskSheetScrollClass}>
         <table className="min-w-full border-separate border-spacing-0">
           <thead>
             <tr>
               {headings.map((heading, i) => (
-                <th key={heading} className={`${headClass} ${i === 0 ? "bg-[#e5eaf3] text-center" : ""}`}>
+                <th
+                  key={heading}
+                  data-freeze={FROZEN_COLUMNS[heading]}
+                  className={`${headClass} ${frozenHeadClass(heading)} ${i === 0 ? "bg-[#e5eaf3] text-center" : ""}`}
+                >
                   {heading}
                 </th>
               ))}
@@ -791,14 +973,19 @@ export default function TaskListView({
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={headings.length} className="px-4 py-10 text-center text-sm text-slate-500">
+                <td
+                  colSpan={headings.length}
+                  className="px-4 py-10 text-center text-sm text-slate-500"
+                >
                   Loading tasks...
                 </td>
               </tr>
             ) : groupByEmployee && pageGroups.length > 0 ? (
               pageGroups.map((group) => {
                 const expanded = expandedIds.has(group.userId);
-                const open = group.tasks.filter((t) => t.Status !== "Completed").length;
+                const open = group.tasks.filter(
+                  (t) => t.Status !== "Completed",
+                ).length;
                 const overdue = group.tasks.filter((t) => t.IsOverdue).length;
                 return (
                   <React.Fragment key={group.userId}>
@@ -822,16 +1009,37 @@ export default function TaskListView({
                           >
                             ▶
                           </span>
-                          <span className="font-semibold text-slate-900">{group.name}</span>
-                          {group.code && <span className="text-[11px] text-slate-500">{group.code}</span>}
-                          {group.department && <span className="text-[11px] text-slate-600">· {group.department}</span>}
-                          <span className="ml-auto flex flex-wrap items-center gap-1">
-                            <span className={`${labelClass} border-blue-200 bg-white text-[#2c3e82]`}>
-                              {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
+                          <span className="font-semibold text-slate-900">
+                            {group.name}
+                          </span>
+                          {group.code && (
+                            <span className="text-[11px] text-slate-500">
+                              {group.code}
                             </span>
-                            <span className={`${labelClass} ${STATUS_LABEL_CLASSES.Pending}`}>{open} open</span>
+                          )}
+                          {group.department && (
+                            <span className="text-[11px] text-slate-600">
+                              · {group.department}
+                            </span>
+                          )}
+                          <span className="ml-auto flex flex-wrap items-center gap-1">
+                            <span
+                              className={`${labelClass} border-blue-200 bg-white text-[#2c3e82]`}
+                            >
+                              {group.tasks.length}{" "}
+                              {group.tasks.length === 1 ? "task" : "tasks"}
+                            </span>
+                            <span
+                              className={`${labelClass} ${STATUS_LABEL_CLASSES.Pending}`}
+                            >
+                              {open} open
+                            </span>
                             {overdue > 0 && (
-                              <span className={`${labelClass} border-red-200 bg-red-50 text-[#b3403f]`}>{overdue} overdue</span>
+                              <span
+                                className={`${labelClass} border-red-200 bg-red-50 text-[#b3403f]`}
+                              >
+                                {overdue} overdue
+                              </span>
                             )}
                           </span>
                         </button>
@@ -839,22 +1047,36 @@ export default function TaskListView({
                     </tr>
                     {expanded && group.tasks.length === 0 && (
                       <tr>
-                        <td colSpan={headings.length} className={`${cellClass} bg-white text-center text-slate-500`}>
-                          No tasks in this project{hasFilters ? " match the selected filters" : ""}.
+                        <td
+                          colSpan={headings.length}
+                          className={`${cellClass} bg-white text-center text-slate-500`}
+                        >
+                          No tasks in this project
+                          {hasFilters ? " match the selected filters" : ""}.
                         </td>
                       </tr>
                     )}
-                    {expanded && group.tasks.map((task, index) => renderTaskRow(task, index + 1))}
+                    {expanded &&
+                      group.tasks.map((task, index) =>
+                        renderTaskRow(task, index + 1),
+                      )}
                   </React.Fragment>
                 );
               })
             ) : !groupByEmployee && pageTasks.length > 0 ? (
-              pageTasks.map((task, index) => renderTaskRow(task, (currentPage - 1) * PAGE_SIZE + index + 1))
+              pageTasks.map((task, index) =>
+                renderTaskRow(task, (currentPage - 1) * PAGE_SIZE + index + 1),
+              )
             ) : (
               <tr>
-                <td colSpan={headings.length} className="px-4 py-10 text-center">
+                <td
+                  colSpan={headings.length}
+                  className="px-4 py-10 text-center"
+                >
                   <p className="text-sm font-semibold text-slate-700">
-                    {hasFilters ? "No tasks match the selected filters." : emptyTitle}
+                    {hasFilters
+                      ? "No tasks match the selected filters."
+                      : emptyTitle}
                   </p>
                   {hasFilters && (
                     <button
@@ -876,15 +1098,23 @@ export default function TaskListView({
       {!loading && pageItems.length > PAGE_SIZE && (
         <div className="mt-3 flex flex-col items-center justify-between gap-3 text-xs text-slate-600 sm:flex-row">
           <span>
-            Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, pageItems.length)} of{" "}
+            Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+            {Math.min(currentPage * PAGE_SIZE, pageItems.length)} of{" "}
             {pageItems.length}
             {groupByEmployee ? " employees" : ""}
           </span>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1} className={pagerButtonClass}>
+            <button
+              type="button"
+              onClick={() => setPage(currentPage - 1)}
+              disabled={currentPage === 1}
+              className={pagerButtonClass}
+            >
               Previous
             </button>
-            <span className="px-2">Page {currentPage} of {totalPages}</span>
+            <span className="px-2">
+              Page {currentPage} of {totalPages}
+            </span>
             <button
               type="button"
               onClick={() => setPage(currentPage + 1)}

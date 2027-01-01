@@ -44,7 +44,10 @@ const byEmployee = (tasks) =>
  *   canAssign        Business Head
  *   headerActions    controls on the right of the page header
  */
-export default function TaskEmployeesView({ canAssign = false, headerActions = null }) {
+export default function TaskEmployeesView({
+  canAssign = false,
+  headerActions = null,
+}) {
   const [employees, setEmployees] = useState([]);
   const [tasksByEmployee, setTasksByEmployee] = useState({});
   const [assignableIds, setAssignableIds] = useState(() => new Set());
@@ -73,7 +76,10 @@ export default function TaskEmployeesView({ canAssign = false, headerActions = n
         setTasksByEmployee(byEmployee(taskList || []));
         setAssignableIds(new Set((assignable || []).map((emp) => emp.UserID)));
       } catch (err) {
-        if (!ignore) setError(getTaskApiError(err, "Failed to load employees and tasks.").message);
+        if (!ignore)
+          setError(
+            getTaskApiError(err, "Failed to load employees and tasks.").message,
+          );
       } finally {
         if (!ignore) setLoading(false);
       }
@@ -89,14 +95,20 @@ export default function TaskEmployeesView({ canAssign = false, headerActions = n
   const reloadEmployee = useCallback(async (employeeId) => {
     try {
       const list = await getAllTasks({ employeeId });
-      setTasksByEmployee((current) => ({ ...current, [employeeId]: list || [] }));
+      setTasksByEmployee((current) => ({
+        ...current,
+        [employeeId]: list || [],
+      }));
     } catch {
       // The row already showed the result; the next visit reloads.
     }
   }, []);
 
   const departments = useMemo(
-    () => [...new Set(employees.map((emp) => emp.DepartmentName).filter(Boolean))].sort(),
+    () =>
+      [
+        ...new Set(employees.map((emp) => emp.DepartmentName).filter(Boolean)),
+      ].sort(),
     [employees],
   );
 
@@ -118,12 +130,21 @@ export default function TaskEmployeesView({ canAssign = false, headerActions = n
         tasks: tasksByEmployee[emp.UserID] || [],
         canAdd: canAssign && assignableIds.has(emp.UserID),
       }));
-  }, [employees, tasksByEmployee, assignableIds, canAssign, search, department, workload]);
+  }, [
+    employees,
+    tasksByEmployee,
+    assignableIds,
+    canAssign,
+    search,
+    department,
+    workload,
+  ]);
 
   const hasFilters = Boolean(search || department || workload);
 
   return (
     <TaskWorkbookFrame
+      fillHeight
       barSubtitle="All employees"
       badge="ALL TASKS"
       title="All Tasks"
@@ -136,7 +157,9 @@ export default function TaskEmployeesView({ canAssign = false, headerActions = n
       filters={
         <>
           <div>
-            <label htmlFor="emp-search" className={filterLabelClass}>Search</label>
+            <label htmlFor="emp-search" className={filterLabelClass}>
+              Search
+            </label>
             <input
               id="emp-search"
               type="search"
@@ -147,16 +170,38 @@ export default function TaskEmployeesView({ canAssign = false, headerActions = n
             />
           </div>
           <div>
-            <label htmlFor="emp-department" className={filterLabelClass}>Department</label>
-            <select id="emp-department" value={department} onChange={(e) => setDepartment(e.target.value)} className={selectClass}>
+            <label htmlFor="emp-department" className={filterLabelClass}>
+              Department
+            </label>
+            <select
+              id="emp-department"
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
+              className={selectClass}
+            >
               <option value="">All Departments</option>
-              {departments.map((d) => <option key={d} value={d}>{d}</option>)}
+              {departments.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
             </select>
           </div>
           <div>
-            <label htmlFor="emp-workload" className={filterLabelClass}>Tasks</label>
-            <select id="emp-workload" value={workload} onChange={(e) => setWorkload(e.target.value)} className={selectClass}>
-              {WORKLOAD_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+            <label htmlFor="emp-workload" className={filterLabelClass}>
+              Tasks
+            </label>
+            <select
+              id="emp-workload"
+              value={workload}
+              onChange={(e) => setWorkload(e.target.value)}
+              className={selectClass}
+            >
+              {WORKLOAD_FILTERS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
             </select>
           </div>
           {hasFilters && (
@@ -178,13 +223,19 @@ export default function TaskEmployeesView({ canAssign = false, headerActions = n
       footer="Status and User's Remarks are updated by the employee. Task Name, Priority and Due Date can be changed only on tasks you assigned. Completed tasks older than 30 days are not listed."
     >
       {error && (
-        <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>
+        <div className="mb-4 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
+          {error}
+        </div>
       )}
       {loading ? (
-        <p className="border border-[#aeb9cc] px-4 py-8 text-center text-sm text-slate-500">Loading employees and tasks...</p>
+        <p className="border border-[#aeb9cc] px-4 py-8 text-center text-sm text-slate-500">
+          Loading employees and tasks...
+        </p>
       ) : groups.length === 0 ? (
         <p className="border border-[#aeb9cc] px-4 py-8 text-center text-sm text-slate-500">
-          {hasFilters ? "No employees match the selected filters." : "No active employees."}
+          {hasFilters
+            ? "No employees match the selected filters."
+            : "No active employees."}
         </p>
       ) : (
         <TaskSheet groups={groups} onSaved={reloadEmployee} />

@@ -1,8 +1,28 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import React, {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
+import {
+  taskSecondaryButtonClass,
+  taskSheetScrollClass,
+} from "../TaskWorkbookFrame/TaskWorkbookFrame";
 import { toast } from "react-toastify";
+import useFrozenColumns, {
+  FROZEN_COLUMNS,
+  frozenCellClass,
+  frozenHeadClass,
+} from "../../hooks/useFrozenColumns";
 import ConfirmDialog from "../ConfirmDialog/ConfirmDialog";
 import { useAuth } from "../../context/AuthContext";
-import { findProjectByName, invalidCellClass, taskMatchKey } from "../../utils/taskImport";
+import {
+  findProjectByName,
+  invalidCellClass,
+  taskMatchKey,
+} from "../../utils/taskImport";
 import {
   assignProjectTask,
   assignTask,
@@ -28,7 +48,10 @@ import {
   getAssignerLabel,
   getTodayKey,
 } from "../../utils/taskStatus";
-import { worksheetControlClass, worksheetLineAddClass } from "../../utils/goalWorksheet";
+import {
+  worksheetControlClass,
+  worksheetLineAddClass,
+} from "../../utils/goalWorksheet";
 import DateInput from "../DateInput/DateInput";
 import JointUserSelect from "../GoalWorksheet/JointUserSelect";
 import { formatDisplayDate } from "../../utils/dateTime";
@@ -55,14 +78,26 @@ const draftFromTask = (task) => ({
   status: task.Status || "Not Started",
   cfoRemarks: task.CFORemarks || "",
   userRemarks: task.UserRemarks || "",
-  responsiblePersonId: task.ResponsiblePersonID ? String(task.ResponsiblePersonID) : "",
+  responsiblePersonId: task.ResponsiblePersonID
+    ? String(task.ResponsiblePersonID)
+    : "",
   assignTo: "",
   projectId: "",
   teamMemberIds: [],
 });
 
-const BASE_COLUMNS = ["Sr.No.", "Task Name", "Priority", "Created Date", "Due Date", "Status"];
-const projectColumns = (showResponsible) => ["Assigned To", ...(showResponsible ? ["Responsible Person"] : [])];
+const BASE_COLUMNS = [
+  "Sr.No.",
+  "Task Name",
+  "Priority",
+  "Created Date",
+  "Due Date",
+  "Status",
+];
+const projectColumns = (showResponsible) => [
+  "Assigned To",
+  ...(showResponsible ? ["Responsible Person"] : []),
+];
 // CFO's Remarks (editable here by the CFO) and Manager's Remarks (shown
 // here; the assigning manager edits it on Team Tasks).
 const endColumns = (isProject, showRemarks = true) => [
@@ -74,8 +109,9 @@ const endColumns = (isProject, showRemarks = true) => [
 // Same look as the Add Goal worksheet (components/GoalWorksheet): pale blue
 // headings, grey-blue grid lines, navy focus border on the cell being edited.
 const headClass =
-  "sticky top-0 z-2 h-10.5 border-r border-b border-[#cbd4e2] bg-[#dce5f2] px-2.5 py-2 text-left text-[11px] font-bold leading-[1.35] text-[#30415f] align-middle whitespace-nowrap last:border-r-0";
-const cellClass = "p-0 border-r border-b border-[#d5dce5] last:border-r-0 align-top";
+  "sticky top-0 z-4 h-10.5 border-r border-b border-[#cbd4e2] bg-[#dce5f2] px-2.5 py-2 text-left text-[11px] font-bold leading-[1.35] text-[#30415f] align-middle whitespace-nowrap last:border-r-0";
+const cellClass =
+  "p-0 border-r border-b border-[#d5dce5] last:border-r-0 align-top";
 const cellInputClass = `${worksheetControlClass} disabled:text-slate-500`;
 const readOnlyClass = "px-2.5 py-3 text-xs text-[#202522]";
 const tagClass = "px-1.5 py-0.5 text-[10px] font-semibold border";
@@ -84,7 +120,8 @@ const taskKey = (task) => `task-${task.TaskID}`;
 const groupKey = (groupId) => `group-${groupId}`;
 
 let newRowCounter = 0;
-const nextNewRowKey = (employeeId) => `new-${employeeId}-${(newRowCounter += 1)}`;
+const nextNewRowKey = (employeeId) =>
+  `new-${employeeId}-${(newRowCounter += 1)}`;
 
 // Backend validation messages as one line.
 const apiErrorText = (err, fallback) => {
@@ -121,75 +158,22 @@ const toSheetItems = (tasks, collapseGroups) => {
   return items;
 };
 
-/**
- * Task sheet: tasks as spreadsheet rows with blank row(s) below for new
- * tasks, and a Submit button per row. Cells are editable only where the
- * row's Can* flags allow it (the backend checks the same rules).
- *
- * mode "assign" (Business Head, one or more employees):
- *   blank row    - assigns the task (email: "New task assigned to you");
- *                  CFO's Remarks editable, Status starts as Pending
- *   existing row - CFO's Remarks (email: "Business Head added a remark")
- *                  and, on tasks they assigned, Task Name / Priority / Due Date
- * mode "own" (My Tasks):
- *   blank row    - adds a self-added task; Status and User's Remarks editable
- *   existing row - own task: everything except CFO's Remarks; task assigned
- *                  by the Business Head: Status and User's Remarks only
- * Delete shows on rows with CanDelete. If an email fails the change stays
- * and a warning is shown.
- *
- * With `project` (project page) the sheet adds Responsible Person and
- * Assigned To columns, and blank rows add to / assign in that project:
- *   assign mode - Assigned To = one member, who is also the Responsible
- *                 Person. Older "All members" tasks (assigning to all is
- *                 no longer offered) still show as one row with per-member
- *                 progress, expandable to every member's copy; their Task
- *                 Name / Priority / Due Date are changed (or the task is
- *                 deleted) for every copy at once.
- *   own mode    - the member's own project tasks, added like My Tasks; the
- *                 member picks the Responsible Person from the members.
- * Outside a project, project tasks carry a "Project: name" tag.
- *
- * Props:
- *   groups          [{ employee: { UserID, FullName, EmployeeCode,
- *                   DepartmentName }, tasks, canAdd }]
- *   mode            "assign" | "own"
- *   project         optional { ProjectID, members: [{ UserID, FullName,
- *                   UserIsActive }] }
- *   blankRows       blank rows per group that can add (default 1)
- *   showGroupHeaders  a name row above each employee's tasks
- *   newTaskIds      Set of TaskIDs to highlight as New
- *   onSaved(employeeId)  reload that employee's tasks after a change
- *   showCfoRemarks  false hides the CFO's and Manager's Remarks columns
- *   ownProjects     own mode outside a project (My Tasks): the user's
- *                   projects [{ ProjectID, ProjectName }], or null while
- *                   loading. Adds a Project column; a new row can pick one
- *                   to add the task to that project. Omit for no column.
- *   bulkSubmit      own mode outside a project (My Tasks): new rows have no
- *                   Submit of their own; one Submit below the sheet saves
- *                   every filled new row together (all or none). New rows
- *                   are numbered on from the last task, can be removed, and
- *                   their problems are highlighted per cell. With it, the
- *                   ref offers addImportedRows(rows) for the Excel upload.
- *   teamMembers     with ownProjects (the CFO's My Tasks): adds a Team
- *                   Members column after Project. A new row picks any of its
- *                   project's members (disabled without a project, cleared
- *                   when the project changes); on Submit each gets a copy of
- *                   the task assigned by the CFO, with the usual email.
- */
-const TaskSheet = forwardRef(function TaskSheet({
-  groups,
-  mode = "assign",
-  project = null,
-  showCfoRemarks = true,
-  blankRows = 1,
-  showGroupHeaders = true,
-  newTaskIds = null,
-  onSaved,
-  ownProjects = undefined,
-  bulkSubmit = false,
-  teamMembers = false,
-}, ref) {
+const TaskSheet = forwardRef(function TaskSheet(
+  {
+    groups,
+    mode = "assign",
+    project = null,
+    showCfoRemarks = true,
+    blankRows = 1,
+    showGroupHeaders = true,
+    newTaskIds = null,
+    onSaved,
+    ownProjects = undefined,
+    bulkSubmit = false,
+    teamMembers = false,
+  },
+  ref,
+) {
   const isAssignMode = mode === "assign";
   const isBulk = bulkSubmit && !isAssignMode && !project;
   const { user } = useAuth();
@@ -199,12 +183,22 @@ const TaskSheet = forwardRef(function TaskSheet({
   const [drafts, setDrafts] = useState({}); // rowKey -> draft (edited rows only)
 
   const showResponsible = Boolean(project);
-  const showProjectColumn = ownProjects !== undefined && !project && !isAssignMode;
+  const showProjectColumn =
+    ownProjects !== undefined && !project && !isAssignMode;
   const showTeamMembers = showProjectColumn && isBulk && Boolean(teamMembers);
   const baseColumns = showProjectColumn
-    ? [BASE_COLUMNS[0], "Project", ...(showTeamMembers ? ["Team Members"] : []), ...BASE_COLUMNS.slice(1)]
+    ? [
+        BASE_COLUMNS[0],
+        "Project",
+        ...(showTeamMembers ? ["Team Members"] : []),
+        ...BASE_COLUMNS.slice(1),
+      ]
     : BASE_COLUMNS;
-  const columns = [...baseColumns, ...(project ? projectColumns(showResponsible) : []), ...endColumns(Boolean(project), showCfoRemarks)];
+  const columns = [
+    ...baseColumns,
+    ...(project ? projectColumns(showResponsible) : []),
+    ...endColumns(Boolean(project), showCfoRemarks),
+  ];
   // employeeId -> [rowKey] of the blank rows; unset = the default blankRows.
   const [newRowKeys, setNewRowKeys] = useState({});
   const [rowErrors, setRowErrors] = useState({});
@@ -216,9 +210,12 @@ const TaskSheet = forwardRef(function TaskSheet({
   const today = getTodayKey();
 
   // Members that can be picked as Assigned To / Responsible Person.
-  const activeMembers = (project?.members || []).filter((m) => m.UserIsActive !== false && m.UserIsActive !== 0);
+  const activeMembers = (project?.members || []).filter(
+    (m) => m.UserIsActive !== false && m.UserIsActive !== 0,
+  );
 
-  const draftOf = (key, task) => drafts[key] || (task ? draftFromTask(task) : EMPTY_DRAFT);
+  const draftOf = (key, task) =>
+    drafts[key] || (task ? draftFromTask(task) : EMPTY_DRAFT);
 
   // Team Members column: ProjectID -> members (null while loading), loaded
   // once per project picked in a new row.
@@ -231,12 +228,19 @@ const TaskSheet = forwardRef(function TaskSheet({
       requestedProjects.current.add(projectId);
       setProjectMembers((current) => ({ ...current, [projectId]: null }));
       getProjectTeamMembers(projectId)
-        .then((list) => setProjectMembers((current) => ({ ...current, [projectId]: list || [] })))
+        .then((list) =>
+          setProjectMembers((current) => ({
+            ...current,
+            [projectId]: list || [],
+          })),
+        )
         .catch((err) => {
           // Let the next pick of this project try again.
           requestedProjects.current.delete(projectId);
           setProjectMembers((current) => ({ ...current, [projectId]: [] }));
-          toast.error(apiErrorText(err, "Failed to load the project's team members."));
+          toast.error(
+            apiErrorText(err, "Failed to load the project's team members."),
+          );
         });
     });
   }, [drafts, showTeamMembers]);
@@ -247,15 +251,21 @@ const TaskSheet = forwardRef(function TaskSheet({
     // A row from an Excel upload counts as filled until it is removed.
     if (!task && draft.imported) return true;
     const base = task ? draftFromTask(task) : EMPTY_DRAFT;
-    return Object.keys(base).some((field) => trimmed(draft[field]) !== trimmed(base[field]));
+    return Object.keys(base).some(
+      (field) => trimmed(draft[field]) !== trimmed(base[field]),
+    );
   };
 
   const updateCells = (key, task, changes) => {
-    setDrafts((current) => ({ ...current, [key]: { ...(current[key] || draftOf(key, task)), ...changes } }));
+    setDrafts((current) => ({
+      ...current,
+      [key]: { ...(current[key] || draftOf(key, task)), ...changes },
+    }));
     setRowErrors((current) => ({ ...current, [key]: undefined }));
   };
 
-  const updateCell = (key, task, field, value) => updateCells(key, task, { [field]: value });
+  const updateCell = (key, task, field, value) =>
+    updateCells(key, task, { [field]: value });
 
   const clearRow = (key) => {
     setDrafts((current) => {
@@ -266,7 +276,8 @@ const TaskSheet = forwardRef(function TaskSheet({
     setRowErrors((current) => ({ ...current, [key]: undefined }));
   };
 
-  const setRowError = (key, message) => setRowErrors((current) => ({ ...current, [key]: message }));
+  const setRowError = (key, message) =>
+    setRowErrors((current) => ({ ...current, [key]: message }));
 
   const toggleGroup = (groupId) =>
     setExpandedGroups((current) => {
@@ -280,20 +291,27 @@ const TaskSheet = forwardRef(function TaskSheet({
   // "+ Add row". Each row keeps its own key, so submitting one row never
   // touches what is typed in the others.
   const newRowKeysFor = (employeeId) =>
-    newRowKeys[employeeId] || Array.from({ length: blankRows }, (_, i) => `new-${employeeId}-base-${i}`);
+    newRowKeys[employeeId] ||
+    Array.from({ length: blankRows }, (_, i) => `new-${employeeId}-base-${i}`);
 
   const addNewRow = (employeeId) =>
     setNewRowKeys((current) => ({
       ...current,
-      [employeeId]: [...(current[employeeId] || newRowKeysFor(employeeId)), nextNewRowKey(employeeId)],
+      [employeeId]: [
+        ...(current[employeeId] || newRowKeysFor(employeeId)),
+        nextNewRowKey(employeeId),
+      ],
     }));
 
   // After a blank row is submitted: drop it, keeping at least blankRows
   // blank rows (a fresh one is added at the end if needed).
   const retireNewRow = (employeeId, key) =>
     setNewRowKeys((current) => {
-      const remaining = (current[employeeId] || newRowKeysFor(employeeId)).filter((rowKey) => rowKey !== key);
-      if (remaining.length < blankRows) remaining.push(nextNewRowKey(employeeId));
+      const remaining = (
+        current[employeeId] || newRowKeysFor(employeeId)
+      ).filter((rowKey) => rowKey !== key);
+      if (remaining.length < blankRows)
+        remaining.push(nextNewRowKey(employeeId));
       return { ...current, [employeeId]: remaining };
     });
 
@@ -307,6 +325,17 @@ const TaskSheet = forwardRef(function TaskSheet({
 
   // The group new rows are added to (My Tasks has one: the user).
   const addGroup = groups.find((group) => group.canAdd) || null;
+
+  // Without group headers "+ Add row" sits below the sheet, always in view;
+  // it scrolls the sheet to the new row (new rows come last).
+  const sheetBoxRef = useRef(null);
+  useFrozenColumns(sheetBoxRef, columns.join("|"));
+  const showAddButton = Boolean(addGroup) && !showGroupHeaders;
+  const addRowAndShow = () => {
+    flushSync(() => addNewRow(addGroup.employee.UserID));
+    const box = sheetBoxRef.current;
+    box?.scrollTo({ top: box.scrollHeight, left: 0 });
+  };
 
   /**
    * Problems of a new row, by cell ({ project, taskName, priority, dueDate,
@@ -327,10 +356,14 @@ const TaskSheet = forwardRef(function TaskSheet({
     }
     const name = draft.taskName.trim();
     if (!name) errors.taskName = "Task Name is required.";
-    else if (name.length > TASK_NAME_MAX) errors.taskName = `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
-    if (!draft.priority) errors.priority = issues.priority || "Priority is required.";
-    if (!draft.dueDate) errors.dueDate = issues.dueDate || "Due Date is required.";
-    else if (draft.dueDate < today) errors.dueDate = "Due Date cannot be in the past.";
+    else if (name.length > TASK_NAME_MAX)
+      errors.taskName = `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
+    if (!draft.priority)
+      errors.priority = issues.priority || "Priority is required.";
+    if (!draft.dueDate)
+      errors.dueDate = issues.dueDate || "Due Date is required.";
+    else if (draft.dueDate < today)
+      errors.dueDate = "Due Date cannot be in the past.";
     if (!draft.status) errors.status = issues.status || "Status is required.";
     if (draft.userRemarks.trim().length > TASK_REMARKS_MAX) {
       errors.userRemarks = `User's Remarks cannot exceed ${TASK_REMARKS_MAX} characters.`;
@@ -354,7 +387,11 @@ const TaskSheet = forwardRef(function TaskSheet({
         if (!draft.excelProject || draft.projectId) return;
         const match = findProjectByName(ownProjects, draft.excelProject);
         if (match) {
-          next[key] = { ...draft, projectId: String(match.ProjectID), excelProject: "" };
+          next[key] = {
+            ...draft,
+            projectId: String(match.ProjectID),
+            excelProject: "",
+          };
           changed = true;
         }
       });
@@ -375,12 +412,19 @@ const TaskSheet = forwardRef(function TaskSheet({
     const filledKeys = keys.filter((key) => isDirty(key, null));
     const blankKeys = keys.filter((key) => !isDirty(key, null));
 
-    const pageNames = new Set(filledKeys.map((key) => taskMatchKey(draftOf(key, null).taskName)).filter(Boolean));
+    const pageNames = new Set(
+      filledKeys
+        .map((key) => taskMatchKey(draftOf(key, null).taskName))
+        .filter(Boolean),
+    );
     const skipped = [];
     const kept = excelRows.filter((excelRow) => {
       const nameKey = taskMatchKey(excelRow.taskName);
       if (nameKey && pageNames.has(nameKey)) {
-        skipped.push({ rowNumber: excelRow.rowNumber, reason: "same task is already on the page" });
+        skipped.push({
+          rowNumber: excelRow.rowNumber,
+          reason: "same task is already on the page",
+        });
         return false;
       }
       return true;
@@ -407,11 +451,17 @@ const TaskSheet = forwardRef(function TaskSheet({
     setDrafts((current) => ({ ...current, ...Object.fromEntries(imported) }));
     setNewRowKeys((current) => ({
       ...current,
-      [employeeId]: [...filledKeys, ...imported.map(([key]) => key), ...blankKeys],
+      [employeeId]: [
+        ...filledKeys,
+        ...imported.map(([key]) => key),
+        ...blankKeys,
+      ],
     }));
     setBulkError(null);
 
-    const problems = imported.filter(([, draft]) => Object.keys(newRowFieldErrors(draft)).length > 0).length;
+    const problems = imported.filter(
+      ([, draft]) => Object.keys(newRowFieldErrors(draft)).length > 0,
+    ).length;
     return { loaded: imported.length, skipped, problems };
   };
 
@@ -427,12 +477,22 @@ const TaskSheet = forwardRef(function TaskSheet({
 
     setBulkError(null);
     if (filled.length === 0) {
-      setBulkError({ message: "Fill in at least one row to save.", details: [] });
+      setBulkError({
+        message: "Fill in at least one row to save.",
+        details: [],
+      });
       return;
     }
     setCheckedKeys((current) => new Set([...current, ...filled]));
-    if (filled.some((key) => Object.keys(newRowFieldErrors(draftOf(key, null))).length > 0)) {
-      setBulkError({ message: "Please fix the highlighted rows.", details: [] });
+    if (
+      filled.some(
+        (key) => Object.keys(newRowFieldErrors(draftOf(key, null))).length > 0,
+      )
+    ) {
+      setBulkError({
+        message: "Please fix the highlighted rows.",
+        details: [],
+      });
       return;
     }
 
@@ -455,9 +515,13 @@ const TaskSheet = forwardRef(function TaskSheet({
         }),
       );
       if (result?.mailWarning) {
-        toast.warning(`${result.createdCount} task(s) added. ${result.mailWarning}`);
+        toast.warning(
+          `${result.createdCount} task(s) added. ${result.mailWarning}`,
+        );
       } else if (result?.assignedCount) {
-        toast.success(`${result.createdCount} task(s) added; ${result.assignedCount} copy(ies) assigned and emailed to team members.`);
+        toast.success(
+          `${result.createdCount} task(s) added; ${result.assignedCount} copy(ies) assigned and emailed to team members.`,
+        );
       } else {
         toast.success(`${result.createdCount} task(s) added.`);
       }
@@ -468,8 +532,11 @@ const TaskSheet = forwardRef(function TaskSheet({
         return next;
       });
       setNewRowKeys((current) => {
-        const remaining = (current[employeeId] || keys).filter((key) => !filled.includes(key));
-        while (remaining.length < blankRows) remaining.push(nextNewRowKey(employeeId));
+        const remaining = (current[employeeId] || keys).filter(
+          (key) => !filled.includes(key),
+        );
+        while (remaining.length < blankRows)
+          remaining.push(nextNewRowKey(employeeId));
         return { ...current, [employeeId]: remaining };
       });
       setCheckedKeys(new Set());
@@ -479,7 +546,10 @@ const TaskSheet = forwardRef(function TaskSheet({
       // Backend row numbers count only the filled rows; map them to Sr.No.
       const serialOf = filled.map((key) => baseSerial + keys.indexOf(key) + 1);
       const details = apiError.details.map((detail) =>
-        detail.replace(/^Row (\d+):/, (match, n) => `Row ${serialOf[Number(n) - 1] ?? n}:`),
+        detail.replace(
+          /^Row (\d+):/,
+          (match, n) => `Row ${serialOf[Number(n) - 1] ?? n}:`,
+        ),
       );
       setBulkError({ message: apiError.message, details });
     } finally {
@@ -511,19 +581,27 @@ const TaskSheet = forwardRef(function TaskSheet({
     };
   };
 
-  const validate = (draft, { checkDetails, dueMustBeFuture, checkProject = false }) => {
+  const validate = (
+    draft,
+    { checkDetails, dueMustBeFuture, checkProject = false },
+  ) => {
     if (checkDetails) {
       const name = draft.taskName.trim();
       if (!name) return "Task Name is required.";
-      if (name.length > TASK_NAME_MAX) return `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
+      if (name.length > TASK_NAME_MAX)
+        return `Task Name cannot exceed ${TASK_NAME_MAX} characters.`;
       if (!draft.dueDate) return "Due Date is required.";
-      if (dueMustBeFuture && draft.dueDate < today) return "Due Date must be today or later.";
+      if (dueMustBeFuture && draft.dueDate < today)
+        return "Due Date must be today or later.";
     }
     if (checkProject) {
-      if (isAssignMode && !draft.assignTo) return "Assigned To is required: pick a member.";
+      if (isAssignMode && !draft.assignTo)
+        return "Assigned To is required: pick a member.";
     }
-    if (draft.cfoRemarks.trim().length > TASK_REMARKS_MAX) return `${remarksLabel} cannot exceed ${TASK_REMARKS_MAX} characters.`;
-    if (draft.userRemarks.trim().length > TASK_REMARKS_MAX) return `User's Remarks cannot exceed ${TASK_REMARKS_MAX} characters.`;
+    if (draft.cfoRemarks.trim().length > TASK_REMARKS_MAX)
+      return `${remarksLabel} cannot exceed ${TASK_REMARKS_MAX} characters.`;
+    if (draft.userRemarks.trim().length > TASK_REMARKS_MAX)
+      return `User's Remarks cannot exceed ${TASK_REMARKS_MAX} characters.`;
     return "";
   };
 
@@ -536,7 +614,8 @@ const TaskSheet = forwardRef(function TaskSheet({
         dueDate: draft.dueDate,
         cfoRemarks: draft.cfoRemarks.trim(),
       });
-      if (result?.mailWarning) toast.warning(`Task assigned to the member. ${result.mailWarning}`);
+      if (result?.mailWarning)
+        toast.warning(`Task assigned to the member. ${result.mailWarning}`);
       else toast.success("Task assigned and emailed to the member.");
       return;
     }
@@ -548,8 +627,12 @@ const TaskSheet = forwardRef(function TaskSheet({
       dueDate: draft.dueDate,
       cfoRemarks: draft.cfoRemarks.trim(),
     });
-    if (result?.mailWarning) toast.warning(`Task assigned. ${result.mailWarning}`);
-    else toast.success(`Task assigned and emailed to ${employee.FullName || "the employee"}.`);
+    if (result?.mailWarning)
+      toast.warning(`Task assigned. ${result.mailWarning}`);
+    else
+      toast.success(
+        `Task assigned and emailed to ${employee.FullName || "the employee"}.`,
+      );
   };
 
   const submitNewRow = async (key, employee) => {
@@ -576,7 +659,11 @@ const TaskSheet = forwardRef(function TaskSheet({
           status: draft.status,
           userRemarks: draft.userRemarks.trim(),
         };
-        const projectId = project ? project.ProjectID : draft.projectId ? Number(draft.projectId) : null;
+        const projectId = project
+          ? project.ProjectID
+          : draft.projectId
+            ? Number(draft.projectId)
+            : null;
         if (projectId) await createProjectTask(projectId, task);
         else await createTask(task);
         toast.success("Task added.");
@@ -586,7 +673,15 @@ const TaskSheet = forwardRef(function TaskSheet({
       retireNewRow(employee.UserID, key);
       await onSaved?.(employee.UserID);
     } catch (err) {
-      setRowError(key, apiErrorText(err, isAssignMode ? "Failed to assign the task." : "Failed to add the task."));
+      setRowError(
+        key,
+        apiErrorText(
+          err,
+          isAssignMode
+            ? "Failed to assign the task."
+            : "Failed to add the task.",
+        ),
+      );
     } finally {
       setSavingKey(null);
     }
@@ -600,27 +695,42 @@ const TaskSheet = forwardRef(function TaskSheet({
 
     const changes = {};
     if (editable.details) {
-      if (trimmed(draft.taskName) !== trimmed(base.taskName)) changes.taskName = draft.taskName.trim();
+      if (trimmed(draft.taskName) !== trimmed(base.taskName))
+        changes.taskName = draft.taskName.trim();
       if (draft.priority !== base.priority) changes.priority = draft.priority;
       if (draft.dueDate !== base.dueDate) changes.dueDate = draft.dueDate;
     }
-    if (editable.responsible && draft.responsiblePersonId !== base.responsiblePersonId) {
+    if (
+      editable.responsible &&
+      draft.responsiblePersonId !== base.responsiblePersonId
+    ) {
       changes.responsiblePersonId = Number(draft.responsiblePersonId);
     }
-    if (editable.status && draft.status !== base.status) changes.status = draft.status;
-    if (editable.userRemarks && trimmed(draft.userRemarks) !== trimmed(base.userRemarks)) {
+    if (editable.status && draft.status !== base.status)
+      changes.status = draft.status;
+    if (
+      editable.userRemarks &&
+      trimmed(draft.userRemarks) !== trimmed(base.userRemarks)
+    ) {
       changes.userRemarks = draft.userRemarks.trim();
     }
     const remarks = draft.cfoRemarks.trim();
-    const remarksChanged = editable.cfoRemarks && remarks !== trimmed(base.cfoRemarks);
+    const remarksChanged =
+      editable.cfoRemarks && remarks !== trimmed(base.cfoRemarks);
 
-    const detailsChanged = ["taskName", "priority", "dueDate"].some((field) => field in changes);
+    const detailsChanged = ["taskName", "priority", "dueDate"].some(
+      (field) => field in changes,
+    );
     const message =
       validate(draft, {
         checkDetails: detailsChanged,
         // Assigned tasks: a new Due Date must be today or later.
-        dueMustBeFuture: Boolean(changes.dueDate) && task.IsAssignedByBusinessHead,
-      }) || (remarksChanged && !remarks ? `${remarksLabel} cannot be cleared; enter a remark.` : "");
+        dueMustBeFuture:
+          Boolean(changes.dueDate) && task.IsAssignedByBusinessHead,
+      }) ||
+      (remarksChanged && !remarks
+        ? `${remarksLabel} cannot be cleared; enter a remark.`
+        : "");
     if (message) {
       setRowError(key, message);
       return;
@@ -633,8 +743,12 @@ const TaskSheet = forwardRef(function TaskSheet({
       }
       if (remarksChanged) {
         const result = await submitCFORemarks(task.TaskID, remarks);
-        if (result?.mailWarning) toast.warning(`Remark saved. ${result.mailWarning}`);
-        else toast.success(`Remark saved and emailed to ${task.EmployeeName || "the employee"}.`);
+        if (result?.mailWarning)
+          toast.warning(`Remark saved. ${result.mailWarning}`);
+        else
+          toast.success(
+            `Remark saved and emailed to ${task.EmployeeName || "the employee"}.`,
+          );
       } else {
         toast.success("Task updated.");
       }
@@ -655,11 +769,15 @@ const TaskSheet = forwardRef(function TaskSheet({
     const base = draftFromTask(first);
 
     const changes = {};
-    if (trimmed(draft.taskName) !== trimmed(base.taskName)) changes.taskName = draft.taskName.trim();
+    if (trimmed(draft.taskName) !== trimmed(base.taskName))
+      changes.taskName = draft.taskName.trim();
     if (draft.priority !== base.priority) changes.priority = draft.priority;
     if (draft.dueDate !== base.dueDate) changes.dueDate = draft.dueDate;
 
-    const message = validate(draft, { checkDetails: true, dueMustBeFuture: Boolean(changes.dueDate) });
+    const message = validate(draft, {
+      checkDetails: true,
+      dueMustBeFuture: Boolean(changes.dueDate),
+    });
     if (message) {
       setRowError(key, message);
       return;
@@ -714,9 +832,15 @@ const TaskSheet = forwardRef(function TaskSheet({
   // Responsible Person options: active members, plus the current person if
   // they have since been removed (so the select still shows them).
   const responsibleOptions = (currentId, currentName) => {
-    const options = activeMembers.map((m) => ({ value: String(m.UserID), label: m.FullName }));
+    const options = activeMembers.map((m) => ({
+      value: String(m.UserID),
+      label: m.FullName,
+    }));
     if (currentId && !options.some((o) => o.value === currentId)) {
-      options.unshift({ value: currentId, label: `${currentName || "Unknown"} (removed)` });
+      options.unshift({
+        value: currentId,
+        label: `${currentName || "Unknown"} (removed)`,
+      });
     }
     return options;
   };
@@ -726,26 +850,43 @@ const TaskSheet = forwardRef(function TaskSheet({
       return (
         <select
           value={draft.responsiblePersonId}
-          onChange={(e) => updateCell(key, task, "responsiblePersonId", e.target.value)}
+          onChange={(e) =>
+            updateCell(key, task, "responsiblePersonId", e.target.value)
+          }
           disabled={saving}
           aria-label="Responsible Person"
           className={`${cellInputClass} cursor-pointer`}
         >
           <option value="">Select...</option>
-          {responsibleOptions(task?.ResponsiblePersonID ? String(task.ResponsiblePersonID) : "", task?.ResponsiblePersonName)
-            .map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          {responsibleOptions(
+            task?.ResponsiblePersonID ? String(task.ResponsiblePersonID) : "",
+            task?.ResponsiblePersonName,
+          ).map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
         </select>
       );
     }
     // Blank assign row: the picked member is the Responsible Person (blank
     // until Assigned To is picked).
     if (!task && isAssignMode) {
-      const assignee = activeMembers.find((m) => String(m.UserID) === draft.assignTo);
+      const assignee = activeMembers.find(
+        (m) => String(m.UserID) === draft.assignTo,
+      );
       return <div className={readOnlyClass}>{assignee?.FullName || ""}</div>;
     }
     // Blank row of the member's own task: they are the Responsible Person.
-    if (!task) return <div className={readOnlyClass}>{user?.FullName || ""}</div>;
-    return <div className={readOnlyClass}>{task?.ResponsiblePersonName || <span className="text-slate-400">—</span>}</div>;
+    if (!task)
+      return <div className={readOnlyClass}>{user?.FullName || ""}</div>;
+    return (
+      <div className={readOnlyClass}>
+        {task?.ResponsiblePersonName || (
+          <span className="text-slate-400">—</span>
+        )}
+      </div>
+    );
   };
 
   const renderAssignedToCell = ({ key, task, draft, editable, saving }) => {
@@ -759,16 +900,25 @@ const TaskSheet = forwardRef(function TaskSheet({
           className={`${cellInputClass} cursor-pointer`}
         >
           <option value="">Select...</option>
-          {activeMembers.map((m) => <option key={m.UserID} value={String(m.UserID)}>{m.FullName}</option>)}
+          {activeMembers.map((m) => (
+            <option key={m.UserID} value={String(m.UserID)}>
+              {m.FullName}
+            </option>
+          ))}
         </select>
       );
     }
-    if (!task) return <div className={`${readOnlyClass} text-slate-400`}>Me</div>;
+    if (!task)
+      return <div className={`${readOnlyClass} text-slate-400`}>Me</div>;
     return (
       <div className={readOnlyClass}>
         {task.EmployeeName}
         {task.AssigneeIsMember === false && (
-          <span className={`${tagClass} ml-1 border-slate-300 bg-slate-50 text-slate-600`}>Removed</span>
+          <span
+            className={`${tagClass} ml-1 border-slate-300 bg-slate-50 text-slate-600`}
+          >
+            Removed
+          </span>
         )}
       </div>
     );
@@ -778,7 +928,12 @@ const TaskSheet = forwardRef(function TaskSheet({
     const draft = draftOf(key, task);
     const isNewRow = !task;
     const editable = editableCells(task);
-    const canSubmit = editable.details || editable.status || editable.cfoRemarks || editable.userRemarks || editable.responsible;
+    const canSubmit =
+      editable.details ||
+      editable.status ||
+      editable.cfoRemarks ||
+      editable.userRemarks ||
+      editable.responsible;
     const dirty = isDirty(key, task);
     // bulkSubmit: new rows are saved by the Submit below the sheet; Enter
     // does nothing there.
@@ -790,61 +945,96 @@ const TaskSheet = forwardRef(function TaskSheet({
       else submitTaskRow(task);
     };
     const fieldErrors =
-      bulkNewRow && dirty && (draft.imported || checkedKeys.has(key)) ? newRowFieldErrors(draft) : {};
+      bulkNewRow && dirty && (draft.imported || checkedKeys.has(key))
+        ? newRowFieldErrors(draft)
+        : {};
     const cellError = (field) => (fieldErrors[field] ? invalidCellClass : "");
-    const rowError = [Object.values(fieldErrors).join(" "), rowErrors[key]].filter(Boolean).join(" ");
+    const rowError = [Object.values(fieldErrors).join(" "), rowErrors[key]]
+      .filter(Boolean)
+      .join(" ");
     const isNew = Boolean(task && newTaskIds?.has(task.TaskID));
     // New rows (self-added or assigned): today or later.
     const dueMin =
-      isNewRow || (task?.IsAssignedByBusinessHead && draft.dueDate !== task.DueDate) ? today : undefined;
+      isNewRow ||
+      (task?.IsAssignedByBusinessHead && draft.dueDate !== task.DueDate)
+        ? today
+        : undefined;
     // The Project column shows it instead when there is one.
     const projectTag = !project && !showProjectColumn && task?.ProjectName;
     // "Assigned by ..." tag above the task name on Assign Task and project sheets. My Tasks shows
     // no tag: the CFO's Remark already reads "Assigned by CFO" by default.
-    const assignerInName = Boolean(task?.IsAssignedByBusinessHead) && !nested && (isAssignMode || Boolean(project));
+    const assignerInName =
+      Boolean(task?.IsAssignedByBusinessHead) &&
+      !nested &&
+      (isAssignMode || Boolean(project));
 
-    const rowBackground = isNew ? "bg-blue-50" : nested ? "bg-[#fafbfd]" : "bg-white";
+    const rowBackground = isNew
+      ? "bg-blue-50"
+      : nested
+        ? "bg-[#fafbfd]"
+        : "bg-white";
 
     return (
       <React.Fragment key={key}>
         <tr className={rowBackground}>
-          <td className={`${cellClass} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>
-            {isNewRow && !bulkNewRow ? <span className="text-slate-300">+</span> : serial}
+          <td
+            className={`${cellClass} ${frozenCellClass("sr")} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}
+          >
+            {isNewRow && !bulkNewRow ? (
+              <span className="text-slate-300">+</span>
+            ) : (
+              serial
+            )}
           </td>
 
           {showProjectColumn && (
             <td className={`${cellClass} min-w-42.5 ${cellError("project")}`}>
               {isNewRow ? (
                 <>
-                <select
-                  value={draft.projectId}
-                  // A new project clears the team members picked for the old one.
-                  onChange={(e) => updateCells(key, task, { projectId: e.target.value, excelProject: "", teamMemberIds: [] })}
-                  disabled={saving || !ownProjects?.length}
-                  aria-label="Project"
-                  className={`${cellInputClass} cursor-pointer disabled:cursor-not-allowed ${draft.projectId ? "" : "text-slate-400"}`}
-                >
-                  <option value="">
-                    {ownProjects === null
-                      ? "Loading projects..."
-                      : ownProjects.length
-                        ? "Select project (optional)"
-                        : "Not in any project"}
-                  </option>
-                  {(ownProjects || []).map((p) => (
-                    <option key={p.ProjectID} value={String(p.ProjectID)} className="text-[#202522]">
-                      {p.ProjectName}
+                  <select
+                    value={draft.projectId}
+                    // A new project clears the team members picked for the old one.
+                    onChange={(e) =>
+                      updateCells(key, task, {
+                        projectId: e.target.value,
+                        excelProject: "",
+                        teamMemberIds: [],
+                      })
+                    }
+                    disabled={saving || !ownProjects?.length}
+                    aria-label="Project"
+                    className={`${cellInputClass} cursor-pointer disabled:cursor-not-allowed ${draft.projectId ? "" : "text-slate-400"}`}
+                  >
+                    <option value="">
+                      {ownProjects === null
+                        ? "Loading projects..."
+                        : ownProjects.length
+                          ? "Select project (optional)"
+                          : "Not in any project"}
                     </option>
-                  ))}
-                </select>
-                {draft.excelProject && !draft.projectId && Array.isArray(ownProjects) && (
-                  <div className="px-2.5 pb-1.5 text-[10px] leading-snug text-slate-500">
-                    Excel project "{draft.excelProject}" left blank: not one of your projects.
-                  </div>
-                )}
+                    {(ownProjects || []).map((p) => (
+                      <option
+                        key={p.ProjectID}
+                        value={String(p.ProjectID)}
+                        className="text-[#202522]"
+                      >
+                        {p.ProjectName}
+                      </option>
+                    ))}
+                  </select>
+                  {draft.excelProject &&
+                    !draft.projectId &&
+                    Array.isArray(ownProjects) && (
+                      <div className="px-2.5 pb-1.5 text-[10px] leading-snug text-slate-500">
+                        Excel project "{draft.excelProject}" left blank: not one
+                        of your projects.
+                      </div>
+                    )}
                 </>
               ) : (
-                <div className={`${readOnlyClass} ${task.ProjectName ? "" : "text-slate-400"}`}>
+                <div
+                  className={`${readOnlyClass} ${task.ProjectName ? "" : "text-slate-400"}`}
+                >
                   {task.ProjectName || "—"}
                 </div>
               )}
@@ -864,29 +1054,41 @@ const TaskSheet = forwardRef(function TaskSheet({
                   selectedIds={draft.teamMemberIds}
                   loading={projectMembers[draft.projectId] === null}
                   placeholder="Select team members (optional)"
-                  onChange={(ids) => updateCell(key, task, "teamMemberIds", ids)}
+                  onChange={(ids) =>
+                    updateCell(key, task, "teamMemberIds", ids)
+                  }
                 />
               ) : (
                 <div className={`${readOnlyClass} text-slate-400`}>
-                  {isNewRow && !draft.projectId ? "Select a project first" : "—"}
+                  {isNewRow && !draft.projectId
+                    ? "Select a project first"
+                    : "—"}
                 </div>
               )}
             </td>
           )}
 
-          <td className={`${cellClass} min-w-60`}>
+          <td
+            className={`${cellClass} ${frozenCellClass("task")} min-w-60 bg-inherit`}
+          >
             {task && (isNew || assignerInName || projectTag) && (
               <div className="flex flex-wrap gap-1 px-2 pt-1.5">
                 {isNew && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#2c3e82] text-white">New</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#2c3e82] text-white">
+                    New
+                  </span>
                 )}
                 {projectTag && (
-                  <span className={`${tagClass} border-violet-200 bg-violet-50 text-violet-800`}>
+                  <span
+                    className={`${tagClass} border-violet-200 bg-violet-50 text-violet-800`}
+                  >
                     Project: {task.ProjectName}
                   </span>
                 )}
                 {assignerInName && (
-                  <span className={`${tagClass} border-blue-200 bg-blue-50 text-[#2c3e82]`}>
+                  <span
+                    className={`${tagClass} border-blue-200 bg-blue-50 text-[#2c3e82]`}
+                  >
                     Assigned by {getAssignerLabel(task)}
                   </span>
                 )}
@@ -897,60 +1099,88 @@ const TaskSheet = forwardRef(function TaskSheet({
                 type="text"
                 value={draft.taskName}
                 maxLength={TASK_NAME_MAX}
-                onChange={(e) => updateCell(key, task, "taskName", e.target.value)}
+                onChange={(e) =>
+                  updateCell(key, task, "taskName", e.target.value)
+                }
                 onKeyDown={submitOnEnter(submit)}
                 disabled={saving}
                 placeholder={
                   isNewRow
                     ? isAssignMode
-                      ? project ? "New project task..." : `New task for ${employee.FullName}...`
+                      ? project
+                        ? "New project task..."
+                        : `New task for ${employee.FullName}...`
                       : "Type a new task..."
                     : ""
                 }
-                aria-label={isNewRow ? "New task name" : `Task name, row ${serial}`}
+                aria-label={
+                  isNewRow ? "New task name" : `Task name, row ${serial}`
+                }
                 className={`${cellInputClass} ${cellError("taskName")}`}
               />
             ) : (
-              <div className={`${readOnlyClass} ${nested ? "text-slate-500" : ""}`}>{task.TaskName}</div>
+              <div
+                className={`${readOnlyClass} ${nested ? "text-slate-500" : ""}`}
+              >
+                {task.TaskName}
+              </div>
             )}
           </td>
 
-          <td className={`${cellClass} w-32 min-w-27.5 ${cellError("priority")}`}>
+          <td
+            className={`${cellClass} w-32 min-w-27.5 ${cellError("priority")}`}
+          >
             {editable.details ? (
               <select
                 value={draft.priority}
-                onChange={(e) => updateCell(key, task, "priority", e.target.value)}
+                onChange={(e) =>
+                  updateCell(key, task, "priority", e.target.value)
+                }
                 disabled={saving}
                 aria-label="Priority"
                 className={`${cellInputClass} text-center cursor-pointer`}
               >
                 {!draft.priority && <option value="">Select...</option>}
-                {TASK_PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+                {TASK_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
               </select>
             ) : (
-              <div className={`${readOnlyClass} text-center`}>{task.Priority}</div>
+              <div className={`${readOnlyClass} text-center`}>
+                {task.Priority}
+              </div>
             )}
           </td>
 
           <td className={`${cellClass} w-32 min-w-27.5`}>
-            <div className={`${readOnlyClass} text-center ${isNewRow ? "text-slate-400" : ""}`}>
+            <div
+              className={`${readOnlyClass} text-center ${isNewRow ? "text-slate-400" : ""}`}
+            >
               {formatDisplayDate(isNewRow ? today : task.CreatedDate)}
             </div>
           </td>
 
-          <td className={`${cellClass} w-40 min-w-37.5 ${cellError("dueDate")}`}>
+          <td
+            className={`${cellClass} w-40 min-w-37.5 ${cellError("dueDate")}`}
+          >
             {editable.details ? (
               <DateInput
                 value={draft.dueDate}
                 min={dueMin}
-                onChange={(e) => updateCell(key, task, "dueDate", e.target.value)}
+                onChange={(e) =>
+                  updateCell(key, task, "dueDate", e.target.value)
+                }
                 onKeyDown={submitOnEnter(submit)}
                 disabled={saving}
                 aria-label="Due date"
                 className={`${cellInputClass} text-center`}
               />
             ) : (
-              <div className={`${readOnlyClass} text-center`}>{formatDueDate(task.DueDate)}</div>
+              <div className={`${readOnlyClass} text-center`}>
+                {formatDueDate(task.DueDate)}
+              </div>
             )}
           </td>
 
@@ -959,19 +1189,27 @@ const TaskSheet = forwardRef(function TaskSheet({
               {editable.status ? (
                 <select
                   value={draft.status}
-                  onChange={(e) => updateCell(key, task, "status", e.target.value)}
+                  onChange={(e) =>
+                    updateCell(key, task, "status", e.target.value)
+                  }
                   disabled={saving}
                   aria-label="Status"
                   className={`${cellInputClass} cursor-pointer`}
                 >
                   {!draft.status && <option value="">Select...</option>}
                   {/* A task can be marked Completed only after it has been submitted. */}
-                  {TASK_STATUSES.filter((s) => !isNewRow || s !== TASK_STATUS.COMPLETED).map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                  {TASK_STATUSES.filter(
+                    (s) => !isNewRow || s !== TASK_STATUS.COMPLETED,
+                  ).map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
                   ))}
                 </select>
               ) : (
-                <span className={`${readOnlyClass} ${isNewRow ? "text-slate-400" : ""}`}>
+                <span
+                  className={`${readOnlyClass} ${isNewRow ? "text-slate-400" : ""}`}
+                >
                   {isNewRow ? "Not Started" : task.Status}
                 </span>
               )}
@@ -986,38 +1224,60 @@ const TaskSheet = forwardRef(function TaskSheet({
           {project && (
             <>
               <td className={`${cellClass} min-w-42.5`}>
-                {renderAssignedToCell({ key, task, draft, editable: editable.assignTo, saving })}
+                {renderAssignedToCell({
+                  key,
+                  task,
+                  draft,
+                  editable: editable.assignTo,
+                  saving,
+                })}
               </td>
               {showResponsible && (
                 <td className={`${cellClass} min-w-42.5`}>
-                  {renderResponsibleCell({ key, task, draft, editable: editable.responsible, saving })}
+                  {renderResponsibleCell({
+                    key,
+                    task,
+                    draft,
+                    editable: editable.responsible,
+                    saving,
+                  })}
                 </td>
               )}
             </>
           )}
 
           {showCfoRemarks && (
-          <td className={`${cellClass} min-w-55`}>
-            {editable.cfoRemarks ? (
-              <textarea
-                rows={1}
-                value={draft.cfoRemarks}
-                maxLength={TASK_REMARKS_MAX}
-                onChange={(e) => updateCell(key, task, "cfoRemarks", e.target.value)}
-                disabled={saving}
-                aria-label={remarksLabel}
-                className={`${cellInputClass} resize-y`}
-              />
-            ) : (
-              <div className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}>{task?.CFORemarks || ""}</div>
-            )}
-          </td>
+            <td className={`${cellClass} min-w-55`}>
+              {editable.cfoRemarks ? (
+                <textarea
+                  rows={1}
+                  value={draft.cfoRemarks}
+                  maxLength={TASK_REMARKS_MAX}
+                  onChange={(e) =>
+                    updateCell(key, task, "cfoRemarks", e.target.value)
+                  }
+                  disabled={saving}
+                  aria-label={remarksLabel}
+                  className={`${cellInputClass} resize-y`}
+                />
+              ) : (
+                <div
+                  className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}
+                >
+                  {task?.CFORemarks || ""}
+                </div>
+              )}
+            </td>
           )}
 
           {showCfoRemarks && (
-          <td className={`${cellClass} min-w-55`}>
-            <div className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}>{task?.ManagerRemarks || ""}</div>
-          </td>
+            <td className={`${cellClass} min-w-55`}>
+              <div
+                className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}
+              >
+                {task?.ManagerRemarks || ""}
+              </div>
+            </td>
           )}
 
           <td className={`${cellClass} min-w-55 ${cellError("userRemarks")}`}>
@@ -1026,13 +1286,19 @@ const TaskSheet = forwardRef(function TaskSheet({
                 rows={1}
                 value={draft.userRemarks}
                 maxLength={TASK_REMARKS_MAX}
-                onChange={(e) => updateCell(key, task, "userRemarks", e.target.value)}
+                onChange={(e) =>
+                  updateCell(key, task, "userRemarks", e.target.value)
+                }
                 disabled={saving}
                 aria-label="User's Remarks"
                 className={`${cellInputClass} resize-y`}
               />
             ) : (
-              <div className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}>{task?.UserRemarks || ""}</div>
+              <div
+                className={`${readOnlyClass} whitespace-pre-wrap wrap-break-word`}
+              >
+                {task?.UserRemarks || ""}
+              </div>
             )}
           </td>
 
@@ -1048,17 +1314,19 @@ const TaskSheet = forwardRef(function TaskSheet({
                   {saving ? "Saving..." : "Submit"}
                 </button>
               )}
-              {bulkNewRow && (dirty || newRowKeysFor(employee.UserID).length > blankRows) && (
-                <button
-                  type="button"
-                  onClick={() => removeNewRow(employee.UserID, key)}
-                  disabled={bulkSaving}
-                  title="Remove row"
-                  className="text-[11px] font-semibold text-[#b3403f] hover:underline disabled:opacity-40 cursor-pointer"
-                >
-                  Remove
-                </button>
-              )}
+              {bulkNewRow &&
+                (dirty ||
+                  newRowKeysFor(employee.UserID).length > blankRows) && (
+                  <button
+                    type="button"
+                    onClick={() => removeNewRow(employee.UserID, key)}
+                    disabled={bulkSaving}
+                    title="Remove row"
+                    className="text-[11px] font-semibold text-[#b3403f] hover:underline disabled:opacity-40 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
               {task?.CanDelete && (
                 <button
                   type="button"
@@ -1074,7 +1342,12 @@ const TaskSheet = forwardRef(function TaskSheet({
         </tr>
         {rowError && (
           <tr className="bg-red-50">
-            <td colSpan={columns.length} className="border-b border-[#d5dce5] px-4 py-1.5 text-[11px] font-medium text-[#b3403f]">{rowError}</td>
+            <td
+              colSpan={columns.length}
+              className="border-b border-[#d5dce5] px-4 py-1.5 text-[11px] font-medium text-[#b3403f]"
+            >
+              {rowError}
+            </td>
           </tr>
         )}
       </React.Fragment>
@@ -1104,19 +1377,35 @@ const TaskSheet = forwardRef(function TaskSheet({
     return (
       <React.Fragment key={key}>
         <tr className={hasNew ? "bg-blue-50" : "bg-white"}>
-          <td className={`${cellClass} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}>{serial}</td>
+          <td
+            className={`${cellClass} ${frozenCellClass("sr")} w-14 bg-[#edf1f7] pt-3 text-center text-xs font-medium text-slate-600`}
+          >
+            {serial}
+          </td>
 
-          <td className={`${cellClass} min-w-60`}>
+          <td
+            className={`${cellClass} ${frozenCellClass("task")} min-w-60 bg-inherit`}
+          >
             <div className="flex flex-wrap gap-1 px-2 pt-1.5">
-              <span className={`${tagClass} border-indigo-200 bg-indigo-50 text-indigo-800`}>All members</span>
-              <span className={`${tagClass} border-blue-200 bg-blue-50 text-[#2c3e82]`}>Assigned by {getAssignerLabel(first)}</span>
+              <span
+                className={`${tagClass} border-indigo-200 bg-indigo-50 text-indigo-800`}
+              >
+                All members
+              </span>
+              <span
+                className={`${tagClass} border-blue-200 bg-blue-50 text-[#2c3e82]`}
+              >
+                Assigned by {getAssignerLabel(first)}
+              </span>
             </div>
             {canManage ? (
               <input
                 type="text"
                 value={draft.taskName}
                 maxLength={TASK_NAME_MAX}
-                onChange={(e) => updateCell(key, first, "taskName", e.target.value)}
+                onChange={(e) =>
+                  updateCell(key, first, "taskName", e.target.value)
+                }
                 onKeyDown={submitOnEnter(submit)}
                 disabled={saving}
                 aria-label={`Task name, row ${serial}`}
@@ -1131,20 +1420,30 @@ const TaskSheet = forwardRef(function TaskSheet({
             {canManage ? (
               <select
                 value={draft.priority}
-                onChange={(e) => updateCell(key, first, "priority", e.target.value)}
+                onChange={(e) =>
+                  updateCell(key, first, "priority", e.target.value)
+                }
                 disabled={saving}
                 aria-label="Priority"
                 className={`${cellInputClass} text-center cursor-pointer`}
               >
-                {TASK_PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+                {TASK_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
               </select>
             ) : (
-              <div className={`${readOnlyClass} text-center`}>{first.Priority}</div>
+              <div className={`${readOnlyClass} text-center`}>
+                {first.Priority}
+              </div>
             )}
           </td>
 
           <td className={`${cellClass} w-32 min-w-27.5`}>
-            <div className={`${readOnlyClass} text-center`}>{formatDisplayDate(first.CreatedDate)}</div>
+            <div className={`${readOnlyClass} text-center`}>
+              {formatDisplayDate(first.CreatedDate)}
+            </div>
           </td>
 
           <td className={`${cellClass} w-40 min-w-37.5`}>
@@ -1152,29 +1451,43 @@ const TaskSheet = forwardRef(function TaskSheet({
               <DateInput
                 value={draft.dueDate}
                 min={draft.dueDate !== first.DueDate ? today : undefined}
-                onChange={(e) => updateCell(key, first, "dueDate", e.target.value)}
+                onChange={(e) =>
+                  updateCell(key, first, "dueDate", e.target.value)
+                }
                 onKeyDown={submitOnEnter(submit)}
                 disabled={saving}
                 aria-label="Due date"
                 className={`${cellInputClass} text-center`}
               />
             ) : (
-              <div className={`${readOnlyClass} text-center`}>{formatDueDate(first.DueDate)}</div>
+              <div className={`${readOnlyClass} text-center`}>
+                {formatDueDate(first.DueDate)}
+              </div>
             )}
           </td>
 
           <td className={`${cellClass} min-w-52.5`}>
             <div className="px-2.5 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className={`font-semibold ${done === total ? "text-green-800" : "text-[#2c3e82]"}`}>
+                <span
+                  className={`font-semibold ${done === total ? "text-green-800" : "text-[#2c3e82]"}`}
+                >
                   {done} of {total} completed
                 </span>
                 {overdue && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-red-50 text-[#b3403f] border border-red-200">Overdue</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-red-50 text-[#b3403f] border border-red-200">
+                    Overdue
+                  </span>
                 )}
               </div>
-              <div className="mt-1 h-1.5 w-full bg-slate-200" aria-hidden="true">
-                <div className="h-1.5 bg-green-600" style={{ width: `${Math.round((done / total) * 100)}%` }} />
+              <div
+                className="mt-1 h-1.5 w-full bg-slate-200"
+                aria-hidden="true"
+              >
+                <div
+                  className="h-1.5 bg-green-600"
+                  style={{ width: `${Math.round((done / total) * 100)}%` }}
+                />
               </div>
               {pending.length > 0 && (
                 <p className="mt-1 text-[10px] leading-snug text-slate-600">
@@ -1191,7 +1504,12 @@ const TaskSheet = forwardRef(function TaskSheet({
               aria-expanded={expanded}
               className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-3 text-left text-xs font-semibold text-[#2c3e82] hover:underline"
             >
-              <span aria-hidden="true" className={`inline-block w-3 transition-transform ${expanded ? "rotate-90" : ""}`}>▶</span>
+              <span
+                aria-hidden="true"
+                className={`inline-block w-3 transition-transform ${expanded ? "rotate-90" : ""}`}
+              >
+                ▶
+              </span>
               All members ({total})
             </button>
           </td>
@@ -1204,7 +1522,9 @@ const TaskSheet = forwardRef(function TaskSheet({
           )}
 
           <td className={`${cellClass} min-w-55`}>
-            <div className={`${readOnlyClass} text-slate-400`}>Per member — expand to view or add</div>
+            <div className={`${readOnlyClass} text-slate-400`}>
+              Per member — expand to view or add
+            </div>
           </td>
 
           <td className={`${cellClass} min-w-55`}>
@@ -1242,136 +1562,214 @@ const TaskSheet = forwardRef(function TaskSheet({
         </tr>
         {rowError && (
           <tr className="bg-red-50">
-            <td colSpan={columns.length} className="border-b border-[#d5dce5] px-4 py-1.5 text-[11px] font-medium text-[#b3403f]">{rowError}</td>
+            <td
+              colSpan={columns.length}
+              className="border-b border-[#d5dce5] px-4 py-1.5 text-[11px] font-medium text-[#b3403f]"
+            >
+              {rowError}
+            </td>
           </tr>
         )}
         {expanded &&
           group.copies.map((task, index) =>
-            renderRow({ key: taskKey(task), task, employee, serial: `${serial}.${index + 1}`, nested: true }),
+            renderRow({
+              key: taskKey(task),
+              task,
+              employee,
+              serial: `${serial}.${index + 1}`,
+              nested: true,
+            }),
           )}
       </React.Fragment>
     );
   };
 
   const bulkFilledCount =
-    isBulk && addGroup ? newRowKeysFor(addGroup.employee.UserID).filter((key) => isDirty(key, null)).length : 0;
+    isBulk && addGroup
+      ? newRowKeysFor(addGroup.employee.UserID).filter((key) =>
+          isDirty(key, null),
+        ).length
+      : 0;
 
   return (
     <>
-    <div className="max-w-full overflow-x-auto border border-[#aeb9cc] bg-white [scrollbar-color:#aeb9cc_#edf1f7] scrollbar-thin">
-      <table className="min-w-full border-separate border-spacing-0 text-xs text-[#202522]">
-        <thead>
-          <tr>
-            {columns.map((heading, i) => (
-              <th key={heading || `col-${i}`} className={`${headClass} ${i === 0 ? "bg-[#e5eaf3] text-center" : ""}`}>{heading}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {groups.map(({ employee, tasks, canAdd }) => {
-            const newKeys = canAdd ? newRowKeysFor(employee.UserID) : [];
-            const openCount = tasks.filter((t) => t.Status !== "Completed").length;
-            const overdueCount = tasks.filter((t) => t.IsOverdue).length;
-            const items = toSheetItems(tasks, collapseGroups);
-            const addRow = () => addNewRow(employee.UserID);
+      <div ref={sheetBoxRef} className={taskSheetScrollClass}>
+        <table className="min-w-full border-separate border-spacing-0 text-xs text-[#202522]">
+          <thead>
+            <tr>
+              {columns.map((heading, i) => (
+                <th
+                  key={heading || `col-${i}`}
+                  data-freeze={FROZEN_COLUMNS[heading]}
+                  className={`${headClass} ${frozenHeadClass(heading)} ${i === 0 ? "bg-[#e5eaf3] text-center" : ""}`}
+                >
+                  {heading}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map(({ employee, tasks, canAdd }) => {
+              const newKeys = canAdd ? newRowKeysFor(employee.UserID) : [];
+              const openCount = tasks.filter(
+                (t) => t.Status !== "Completed",
+              ).length;
+              const overdueCount = tasks.filter((t) => t.IsOverdue).length;
+              const items = toSheetItems(tasks, collapseGroups);
+              const addRow = () => addNewRow(employee.UserID);
 
-            return (
-              <React.Fragment key={employee.UserID}>
-                {showGroupHeaders && (
-                  <tr>
-                    <td colSpan={columns.length} className="border-b border-[#cbd4e2] bg-[#e5eaf3] px-3 py-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-sm font-bold text-[#30415f]">
-                          {employee.FullName}
-                          <span className="font-normal text-slate-600">
-                            {[employee.EmployeeCode, employee.DepartmentName].filter(Boolean).map((v) => ` · ${v}`).join("")}
-                          </span>
-                        </p>
-                        <div className="flex items-center gap-3 text-xs text-slate-600">
-                          <span>{openCount} open</span>
-                          {overdueCount > 0 && <span className="font-semibold text-[#b3403f]">{overdueCount} overdue</span>}
-                          {canAdd && (
-                            <button type="button" onClick={addRow} className={worksheetLineAddClass}>
-                              + Add row
-                            </button>
-                          )}
+              return (
+                <React.Fragment key={employee.UserID}>
+                  {showGroupHeaders && (
+                    <tr>
+                      <td
+                        colSpan={columns.length}
+                        className="border-b border-[#cbd4e2] bg-[#e5eaf3] px-3 py-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-bold text-[#30415f]">
+                            {employee.FullName}
+                            <span className="font-normal text-slate-600">
+                              {[employee.EmployeeCode, employee.DepartmentName]
+                                .filter(Boolean)
+                                .map((v) => ` · ${v}`)
+                                .join("")}
+                            </span>
+                          </p>
+                          <div className="flex items-center gap-3 text-xs text-slate-600">
+                            <span>{openCount} open</span>
+                            {overdueCount > 0 && (
+                              <span className="font-semibold text-[#b3403f]">
+                                {overdueCount} overdue
+                              </span>
+                            )}
+                            {canAdd && (
+                              <button
+                                type="button"
+                                onClick={addRow}
+                                className={worksheetLineAddClass}
+                              >
+                                + Add row
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-                {items.map((item, index) =>
-                  item.group
-                    ? renderGroupRow({ group: item.group, employee, serial: index + 1 })
-                    : renderRow({ key: taskKey(item.task), task: item.task, employee, serial: index + 1 }),
-                )}
-                {newKeys.map((key, index) =>
-                  // bulkSubmit: new rows are numbered on from the last task.
-                  renderRow({ key, task: null, employee, serial: isBulk ? items.length + index + 1 : null }),
-                )}
-                {!showGroupHeaders && canAdd && (
-                  <tr>
-                    <td colSpan={columns.length} className="px-3 py-2 border-b border-[#d5dce5] bg-white">
-                      <button type="button" onClick={addRow} className={worksheetLineAddClass}>
-                        + Add row
-                      </button>
-                    </td>
-                  </tr>
-                )}
-                {tasks.length === 0 && newKeys.length === 0 && (
-                  <tr>
-                    <td colSpan={columns.length} className="border-b border-[#d5dce5] px-4 py-2 text-xs text-slate-400">No tasks.</td>
-                  </tr>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+                      </td>
+                    </tr>
+                  )}
+                  {items.map((item, index) =>
+                    item.group
+                      ? renderGroupRow({
+                          group: item.group,
+                          employee,
+                          serial: index + 1,
+                        })
+                      : renderRow({
+                          key: taskKey(item.task),
+                          task: item.task,
+                          employee,
+                          serial: index + 1,
+                        }),
+                  )}
+                  {newKeys.map((key, index) =>
+                    // bulkSubmit: new rows are numbered on from the last task.
+                    renderRow({
+                      key,
+                      task: null,
+                      employee,
+                      serial: isBulk ? items.length + index + 1 : null,
+                    }),
+                  )}
+                  {tasks.length === 0 && newKeys.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={columns.length}
+                        className="border-b border-[#d5dce5] px-4 py-2 text-xs text-slate-400"
+                      >
+                        No tasks.
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
 
-      {deleting && (
-        <ConfirmDialog
-          title={deleting.group ? "Delete task for all members?" : "Delete task?"}
-          message={
-            deleting.group
-              ? `"${deleting.group.copies[0].TaskName}" will be removed for all ${deleting.group.copies.length} members.`
-              : `"${deleting.TaskName}" will be removed from every task list.`
-          }
-          confirmLabel="Delete"
-          busyLabel="Deleting..."
-          tone="danger"
-          busy={deleteBusy}
-          onConfirm={handleDelete}
-          onCancel={() => setDeleting(null)}
-        />
-      )}
-    </div>
-
-    {isBulk && addGroup && (
-      <div className="mt-4">
-        {bulkError && (
-          <div className="mb-3 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700" role="alert">
-            {bulkError.message}
-            {bulkError.details.length > 0 && (
-              <ul className="mt-2 list-disc pl-5 text-xs font-normal">
-                {bulkError.details.map((detail) => <li key={detail}>{detail}</li>)}
-              </ul>
-            )}
-          </div>
+        {deleting && (
+          <ConfirmDialog
+            title={
+              deleting.group ? "Delete task for all members?" : "Delete task?"
+            }
+            message={
+              deleting.group
+                ? `"${deleting.group.copies[0].TaskName}" will be removed for all ${deleting.group.copies.length} members.`
+                : `"${deleting.TaskName}" will be removed from every task list.`
+            }
+            confirmLabel="Delete"
+            busyLabel="Deleting..."
+            tone="danger"
+            busy={deleteBusy}
+            onConfirm={handleDelete}
+            onCancel={() => setDeleting(null)}
+          />
         )}
-        <div className="flex flex-wrap items-center justify-end gap-3">
-          <span className="text-xs text-slate-500">{bulkFilledCount} new task(s) ready to save</span>
+      </div>
+
+      {showAddButton && !isBulk && (
+        <div className="mt-3">
           <button
             type="button"
-            onClick={submitAllNewRows}
-            disabled={bulkSaving || bulkFilledCount === 0}
-            className="cursor-pointer bg-[#2c3e82] px-6 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={addRowAndShow}
+            className={taskSecondaryButtonClass}
           >
-            {bulkSaving ? "Saving..." : "Submit"}
+            + Add row
           </button>
         </div>
-      </div>
-    )}
+      )}
+
+      {isBulk && addGroup && (
+        <div className="mt-3">
+          {bulkError && (
+            <div
+              className="mb-3 border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700"
+              role="alert"
+            >
+              {bulkError.message}
+              {bulkError.details.length > 0 && (
+                <ul className="mt-2 list-disc pl-5 text-xs font-normal">
+                  {bulkError.details.map((detail) => (
+                    <li key={detail}>{detail}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {showAddButton && (
+              <button
+                type="button"
+                onClick={addRowAndShow}
+                disabled={bulkSaving}
+                className={`${taskSecondaryButtonClass} mr-auto`}
+              >
+                + Add row
+              </button>
+            )}
+            <span className="text-xs text-slate-500">
+              {bulkFilledCount} new task(s) ready to save
+            </span>
+            <button
+              type="button"
+              onClick={submitAllNewRows}
+              disabled={bulkSaving || bulkFilledCount === 0}
+              className="cursor-pointer bg-[#2c3e82] px-6 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1f2c61] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {bulkSaving ? "Saving..." : "Submit"}
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 });
